@@ -1,0 +1,86 @@
+# StockLab adapted execution plan
+
+This plan maps the nine specs to the checked-in repository. Execute strictly in
+order. Paths below are repository-relative. Phase 0 artifacts must be committed
+before production edits. A file shared by sequential groups is modified only for
+the listed concern in that group's turn.
+
+## Groups, real ownership, and spec adaptations
+
+| Group | Real files owned / created | Adaptations and sequencing |
+|---|---|---|
+| 1 — Foundation | `backend/app/strategies/canonical_schema.py`; STRATEGY/CASE/LEG field registration in `condition_registry.py`; `backend/app/strategies/algoverse_templates.py`; `backend/app/models/enums.py`; new `backend/app/market/calendar.py`, `market/data/*.json`, `backend/app/costs/`, `backend/app/execution/slippage.py`, `backend/app/analytics/performance.py`; `backend/app/backtest/financial.py`; charge adapters `backend/app/execution/upstox_charge_calculator.py`, `backend/app/risk/charge_calculator.py`; migration scaffolding and focused tests under `backend/tests/` | No repository Alembic setup exists. Establish a repo-local migration config/revision layout and up/down tests before adding DB enum changes. The five template literals live in `backend/app/api/backtest.py` (Group 8 file); Group 1 creates/migrates the canonical module/tests, and Group 8 removes the router copy when it migrates router callers. Do not edit the router in Group 1. Group 1 owns only field registrations in `condition_registry.py`; Group 2 later owns operator logic there. |
+| 2 — Indicators and conditions | `backend/app/indicators/engine.py`, `registry.py`, `__init__.py`; operator logic in `backend/app/strategies/condition_registry.py`; new `backend/app/strategies/conditions/{tree,operands,evaluator,validation}.py`; tests in `backend/tests/` and `backend/tests/golden/` | Build a drop-in condition package without editing the root engine; Group 5 replaces its old methods. No `tests/golden/` exists; create under backend test root. TradingView CSV remains owner-supplied and explicitly skipped only when absent. |
+| 3 — Pricing, margin, and risk | `backend/app/execution/paper_pricing.py`; `backend/app/risk/{margin_calculator,risk_calculator,risk_guard,models,__init__}.py`; new `backend/app/execution/order_matching.py`, `backend/app/risk/data/margin_params.json`; `backend/tests/` | Replace static/fallback parameters with unverified data records and strict errors. Runtime wiring is reserved for Group 7. |
+| 4 — Analytics | New `backend/app/analytics/{performance,equity,trades,calendar_stats,robustness,report,schema}.py`; `backend/app/backtest/financial.py` compatibility export was created in Group 1 and is not owned here except for the planned analytics rewrite/re-export | Pure API only; engine/API callers migrate in Groups 5 and 8. |
+| 5 — Unified engine | New `backend/app/engine/` core/state/position/rules/broker/sizing/settlement/diagnostics/version modules; root `algoverse_unified_engine.py`; `backend/app/market_data/upstox_derivatives.py`; focused backend tests | Existing root engine is the Algoverse implementation and public facade target. `backend/app/backtest/engine.py` remains the Pine backtester, not the new unified engine. Preserve root imports until API/runtime consumers are migrated. |
+| 6 — Advanced rules | New `backend/app/engine/rules/advanced/`, `backend/app/engine/selectors/`, `backend/app/market/greeks.py`; additive keys only in `canonical_schema.py` and Group 5 rule registry; backend tests | No Group 5 core edits. If hooks are insufficient, record a blocked feature rather than crossing ownership. |
+| 7 — Paper runtime/API | `backend/app/execution/{strategy_runtime,paper_execution}.py`; `backend/app/api/strategies.py`; new `backend/app/execution/{alerts,audit,eod}.py`; new SQLAlchemy table modules/revisions; backend tests; `docs/COMPLIANCE_CHECKLIST.md` | Keep strategy router distinct from `api/backtest.py`. Use Group 3 call signatures and Group 5 `step()` once those handoffs exist. |
+| 8 — Router/data/PDF/frontend | `backend/app/api/backtest.py`; `backend/app/market_data/{candle_archives,metadata_snapshots,upstox_history,upstox_paginated,live_candles}.py`; `frontend/src/utils/strategyReport.ts`; frontend result types in `frontend/src/types/index.ts`; related frontend tests and backend tests | The PDF implementation is `strategyReport.ts`; no separate PDF module exists. Template literal removal belongs here to avoid Group 1/router ownership conflict. Use analytics and engine packages without editing their files. |
+| 9 — Verification/hardening | `backend/tests/golden/`, `parity/`, `property/`, `perf/`; `backend/scripts/audit_forbidden_patterns.py`; CI configuration; `docs/ARCHITECTURE.md`, `docs/RUNBOOK.md`, `docs/OPEN_ITEMS.md`, `docs/agent/FINAL_REPORT.md` | No CI workflow exists; add it only after the actual test/static commands are reproducible. Tests live under `backend/tests`, not root `tests`. Production edits are allowed only with a failing regression test. |
+
+## Defect-to-group and single proving-test ownership
+
+Every confirmed defect is assigned once below. The named test is the planned
+regression proving that defect; use the ID in the test name or docstring. Existing
+tests may be extended, but do not assign one defect to multiple groups.
+
+| Defect | Group | Single proving test |
+|---|---:|---|
+| D01 | 8 | `backend/tests/test_backtest_analytics.py::test_D01_undefined_sharpe_is_null` |
+| D02 | 4 | `backend/tests/test_analytics.py::test_D02_drawdown_uses_time_local_peak` |
+| D03 | 2 | `backend/tests/test_conditions.py::test_D03_crosses_below_window_uses_current_rhs` |
+| D04 | 2 | `backend/tests/test_conditions.py::test_D04_typed_time_and_day_operands` |
+| D05 | 5 | `backend/tests/test_engine_lifecycle.py::test_D05_daily_loss_sign_is_normalized` |
+| D08 | 5 | `backend/tests/test_engine_lifecycle.py::test_D08_buy_put_underlying_stop_is_inverted` |
+| D10 | 1 | `backend/tests/test_slippage.py::test_D10_backtest_and_paper_slippage_units_match` |
+| D11 | 1 | `backend/tests/test_slippage.py::test_D11_slippage_applies_to_entry_and_exit` |
+| D12 | 1 | `backend/tests/test_charges.py::test_D12_unconfigured_charges_raise` |
+| D13 | 1 | `backend/tests/test_canonical_strategy_contract.py::test_D13_absent_stops_are_disabled` |
+| D14 | 4 | `backend/tests/test_analytics.py::test_D14_undefined_metrics_and_calendar_keys` |
+| D15 | 2 | `backend/tests/test_indicator_engine.py::test_D15_rsi_legacy_alias_matches_wilder_output` |
+| D17 | 5 | `backend/tests/test_engine_lifecycle.py::test_D17_intrabar_stop_gap_and_priority` |
+| D18 | 5 | `backend/tests/test_upstox_derivative_expiries.py::test_D18_candle_index_is_open_time_not_inferred` |
+| D19 | 5 | `backend/tests/test_upstox_derivative_expiries.py::test_D19_synthetic_fallback_is_flagged_and_session_safe` |
+| D21 | 5 | `backend/tests/test_engine_lifecycle.py::test_D21_expiry_settlement_does_not_abort` |
+| D22 | 5 | `backend/tests/test_engine_lifecycle.py::test_D22_point_in_time_contract_metadata` |
+| D23 | 1 | `backend/tests/test_market_calendar.py::test_D23_holiday_and_special_session_gate` |
+| D24 | 2 | `backend/tests/test_conditions.py::test_D24_legacy_precedence_is_standard_and_warned` |
+| D26 | 2 | `backend/tests/test_indicator_engine.py::test_D26_ichimoku_displacement_and_chikou_rejection` |
+| D27 | 2 | `backend/tests/test_conditions.py::test_D27_equality_tolerance_and_missing_between_bound` |
+| D30 | 2 | `backend/tests/test_conditions.py::test_D30_ambiguous_indicator_alias_rejected` |
+| D31 | 2 | `backend/tests/test_conditions.py::test_D31_vectorized_masks_and_cached_diagnostics` |
+| D40 | 3 | `backend/tests/test_risk_engine_task3.py::test_D40_price_and_capital_are_required` |
+| D41 | 3 | `backend/tests/test_risk_engine_task3.py::test_D41_guard_instances_are_isolated_and_bounded` |
+| D43 | 7 | `backend/tests/test_strategy_runtime.py::test_D43_guard_receives_open_positions_and_quote_context` |
+| D44 | 3 | `backend/tests/test_risk_engine_task3.py::test_D44_unbounded_payoff_returns_none` |
+| D45 | 3 | `backend/tests/test_paper_execution_task2.py::test_D45_depth_vwap_partial_stale_and_one_sided` |
+| D46 | 1 | `backend/tests/test_provenance.py::test_D46_only_actual_quote_provenance_is_accepted` |
+| D47 | 7 | `backend/tests/test_paper_execution_task2.py::test_D47_unwind_requires_executable_quote` |
+| D48 | 1 | `backend/tests/test_charges.py::test_D48_charge_adapters_have_identical_totals` |
+| D50 | 4 | `backend/tests/test_analytics.py::test_D50_daily_mtm_sharpe_and_drawdown_basis` |
+| D60 | 7 | `backend/tests/test_strategy_runtime.py::test_D60_tick_storm_does_not_reload_history` |
+| D63 | 7 | `backend/tests/test_strategy_runtime.py::test_D63_exit_reason_maps_by_enum` |
+| D64 | 7 | `backend/tests/test_strategy_runtime.py::test_D64_missing_price_source_is_not_theoretical` |
+| D70 | 8 | `frontend/src/utils/strategyReport.test.ts::test_D70_entry_and_exit_markers_use_distinct_times` |
+| D71 | 8 | `frontend/src/utils/strategyReport.test.ts::test_D71_empty_metrics_show_no_fabricated_values` |
+| D72 | 8 | `frontend/src/utils/strategyReport.test.ts::test_D72_report_uses_explicit_equity_and_margin_inputs` |
+| D73 | 8 | `backend/tests/test_backtest_analytics.py::test_D73_router_uses_shared_templates_and_ist_dates` |
+| D81 | 1 | `backend/tests/test_canonical_strategy_contract.py::test_D81_negative_daily_loss_migrates_with_warning` |
+| D100 | 3 | `backend/tests/test_risk_engine_task3.py::test_D100_max_drawdown_tracks_running_peak` |
+| D101 | 1 | `backend/tests/test_charges.py::test_D101_invalid_charge_date_is_not_wall_clock_fallback` |
+| D102 | 7 | `backend/tests/test_paper_execution_task2.py::test_D102_partial_exit_does_not_recharge_entry_costs` |
+| D103 | 5 | `backend/tests/test_upstox_derivative_expiries.py::test_D103_shared_expiry_cache_is_bounded` |
+
+Partial findings D06, D07, D09, D16, D20, D25, D28, D32, D42, D49, D61, D62,
+D65, D66, and D80 must be resolved/reclassified by their owning group's
+acceptance tests. D29 is already fixed at baseline and must remain covered by
+the indicator-registry tests.
+
+## Group execution checklist
+
+For each group: reread the spec and prior handoff; write the assigned failing
+tests first; modify only owned files; run focused tests followed by the required
+backend/frontend/static checks; write `docs/handoff/GROUP_N.md`; update defect
+statuses/progress; commit with `group N: <title>` and the required co-author
+trailer. Do not mark a group complete until its acceptance criteria are evidenced.
