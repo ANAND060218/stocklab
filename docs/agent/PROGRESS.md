@@ -14,7 +14,7 @@
   calendar, analytics, report, and config paths.
 - [x] Map public contracts and current external callers.
 - [x] Verify every seed item and record fresh independent findings with evidence.
-- [ ] Commit Phase 0 artifacts before production changes.
+- [x] Commit Phase 0 artifacts before production changes (`c261620`).
 
 ## Groups 1–9
 
@@ -35,6 +35,6 @@ has a passing handoff and committed progress entry.
 
 ## NEXT ACTION
 
-Finish and capture the running backend baseline; commit the Phase 0 inventory,
-defect register, plan, progress, and open-items documents. Then reread Group 1
-and write its failing tests before touching production code.
+Reread `SPEC_GROUP_1.md`, this plan, and the defect register; add Group 1 failing
+tests before touching production code. Then implement only Group 1 ownership,
+validate, write its handoff, update progress, and commit.
