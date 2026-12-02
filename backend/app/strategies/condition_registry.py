@@ -177,15 +177,28 @@ for _name, _schema in {
     "folder": {"type": "string"},
     "instrument": {"type": "string"},
     "strategy_type": {"type": "string", "enum": ["intraday", "positional"]},
+    "mode": {"type": "string", "enum": ["backtest", "paper", "live"]},
     "timeframe": {"type": "string", "enum": ["1m", "3m", "5m", "10m", "15m", "30m", "1h", "1d"]},
-    "pricing_mode": {"type": "string", "const": "historical"},
+    "pricing_mode": {
+        "type": "string",
+        "enum": [
+            "historical",
+            "historical_with_synthetic_fallback",
+            "live_quotes",
+        ],
+    },
+    "fill_timing": {"type": "object"},
+    "engine_version": {"type": "string"},
+    "schema_version": {"type": "integer", "minimum": 2, "maximum": 2},
     "from_date": {"type": "string", "format": "date"},
     "to_date": {"type": "string", "format": "date"},
     "days": {"type": "integer", "minimum": 1, "maximum": 3650},
     "capital": {"type": "number", "exclusiveMinimum": 0},
-    "slippage": {"type": "number", "minimum": 0},
+    "slippage": {"type": "object"},
     "features": {"type": "object"},
     "trading_window": {"type": "object", "required": ["start_time", "end_time"]},
+    "exit_rules": {"type": "object"},
+    "position_sizing": {"type": "object"},
     "risk_management": {"type": "object"},
     "transaction_costs": {"type": "object"},
     "margin_model": {"type": "object"},
@@ -205,7 +218,8 @@ for _name in (
 
 for _name in (
     "leg_id", "segment", "action", "expiry", "strike_selection", "option_type",
-    "lots", "stop_loss_pct", "take_profit_pct",
+    "strike_selector", "lots", "quantity", "sl_type", "stop_loss_pct",
+    "stop_loss_pts", "tp_type", "take_profit_pct", "take_profit_pts",
 ):
     register_leg_field(_name)
 
@@ -215,8 +229,12 @@ for _name, _schema in {
     "entry_when": {"type": "array"},
     "exit_when": {"type": "array"},
     "legs": {"type": "array"},
+    "sl_type": {"type": "string", "enum": ["pct", "pts"]},
     "stop_loss_pct": {"type": "number"},
+    "stop_loss_pts": {"type": "number"},
+    "tp_type": {"type": "string", "enum": ["pct", "pts"]},
     "take_profit_pct": {"type": "number"},
+    "take_profit_pts": {"type": "number"},
 }.items():
     register_case_field(_name, _schema)
 

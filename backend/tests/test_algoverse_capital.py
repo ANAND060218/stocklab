@@ -123,7 +123,8 @@ class AlgoverseCapitalTests(unittest.TestCase):
         )
 
         self.assertEqual(len(result["trades"]), 1)
-        self.assertAlmostEqual(result["trades"][0]["capital_required"], 6276.91)
+        # 50 contracts fill at ₹125.05 = ₹6,252.50; entry charges are ₹26.42.
+        self.assertAlmostEqual(result["trades"][0]["capital_required"], 6278.92)
         self.assertEqual(result["cost_basis"], "UNCONFIGURED")
         self.assertEqual(result["initial_capital"], 7000)
         leg = result["trades"][0]["legs"][0]

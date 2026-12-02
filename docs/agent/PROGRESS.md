@@ -18,7 +18,9 @@
 
 ## Groups 1–9
 
-- [ ] Group 1 — Foundation
+- [x] Group 1 — Foundation implementation and handoff complete. Full backend suite
+  matches the Phase 0 failure baseline; the three unchanged failures and
+  project-wide static-analysis gaps are documented in `docs/handoff/GROUP_1.md`.
 - [ ] Group 2 — Indicators and conditions
 - [ ] Group 3 — Pricing, margin, and risk libraries
 - [ ] Group 4 — Analytics library
@@ -30,11 +32,14 @@
 
 ## Handoffs
 
-No Group 1–9 handoff exists yet. Do not begin a later group until its predecessor
-has a passing handoff and committed progress entry.
+`docs/handoff/GROUP_1.md` records Group 1 interfaces, defaults, data files,
+deferred work, and verification evidence. Its outstanding suite/static-analysis
+gaps are explicit; no project-wide green status is claimed.
 
 ## NEXT ACTION
 
-Reread `SPEC_GROUP_1.md`, this plan, and the defect register; add Group 1 failing
-tests before touching production code. Then implement only Group 1 ownership,
-validate, write its handoff, update progress, and commit.
+Reread `SPEC_GROUP_2.md`, this plan, the defect register, and
+`docs/handoff/GROUP_1.md`. Start Group 2 by adding failing tests for its assigned
+indicator and condition defects, then implement only Group 2 ownership. Preserve
+the three Phase 0 baseline failures and all owner-verification items until their
+assigned groups or the owner address them.

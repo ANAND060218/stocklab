@@ -9,7 +9,7 @@ the listed concern in that group's turn.
 
 | Group | Real files owned / created | Adaptations and sequencing |
 |---|---|---|
-| 1 — Foundation | `backend/app/strategies/canonical_schema.py`; STRATEGY/CASE/LEG field registration in `condition_registry.py`; `backend/app/strategies/algoverse_templates.py`; `backend/app/models/enums.py`; new `backend/app/market/calendar.py`, `market/data/*.json`, `backend/app/costs/`, `backend/app/execution/slippage.py`, `backend/app/analytics/performance.py`; `backend/app/backtest/financial.py`; charge adapters `backend/app/execution/upstox_charge_calculator.py`, `backend/app/risk/charge_calculator.py`; migration scaffolding and focused tests under `backend/tests/`; **minimal template migration in `backend/app/api/backtest.py`** | No repository Alembic setup exists. Establish a repo-local migration config/revision layout before any DB enum change; current SQLite `SQLEnum` behavior must be verified before deciding a schema revision is necessary. The Group 1 spec's OWNS clause says not to edit the router, while task 1.1 requires moving its five template definitions into `algoverse_templates.py`; these cannot both be satisfied. This plan adds the router for only the import/alias/removal needed to make the single template source real. Group 8 retains ownership of all other router changes. Group 1 owns only field registrations in `condition_registry.py`; Group 2 later owns operator logic there. |
+| 1 — Foundation | `backend/app/strategies/canonical_schema.py`; STRATEGY/CASE/LEG field registration in `condition_registry.py`; `backend/app/strategies/algoverse_templates.py`; `backend/app/models/enums.py`; new `backend/app/market/calendar.py`, `market/data/*.json`, `backend/app/costs/`, `backend/app/execution/slippage.py`, `backend/app/analytics/performance.py`, `backend/app/risk/legacy_margin_adapter.py`; `backend/app/backtest/financial.py`; charge adapters `backend/app/execution/upstox_charge_calculator.py`, `backend/app/risk/charge_calculator.py`; **minimal compatibility update in `backend/app/optimization/variant_space.py` so stop/target variants accept `None` for the newly canonical disabled state**; focused legacy-enum compatibility test under `backend/tests/`; **minimal compatibility shim in root `algoverse_unified_engine.py` for fixed-points slippage models, fill-based costs, disabled stop defaults, and explicit propagation of unconfigured charge results**; **minimal fill-date fix in `backend/app/execution/strategy_runtime.py`**; **minimal template migration in `backend/app/api/backtest.py`**; **strict reference-data startup gate in `backend/app/core/config.py` and `backend/app/main.py`** | No DB migration is required: the configured database is SQLite and the persisted enum column is string-backed without a CHECK constraint; a legacy-width SQLite test verifies newly added enum values remain readable. The repository has no Alembic setup, and no DB schema was changed, so creating migration scaffolding would be unrelated. The Group 1 spec's OWNS clause says not to edit the router, while task 1.1 requires moving its five template definitions into `algoverse_templates.py`; these cannot both be satisfied. This plan adds the router for only the import/alias/removal needed to make the single template source real. Group 8 retains ownership of all other router changes. The root-engine shims are bounded to the new v2 slippage contract, fill-value costs, disabling missing stop/target thresholds, and refusing to silently convert unavailable charges to zero; Group 5 replaces execution semantics. The optimizer change preserves None as the only disabled stop/target value under schema v2. The runtime fix supplies already-known entry/exit timestamps to the strict charge adapter; no runtime behavior beyond eliminating wall-clock fallback changes here. The startup gate is opt-in via configuration and exists only to refuse unverified reference data when strict mode is enabled. The additional margin adapter preserves current financial-module imports while keeping that module a re-export shim. Group 1 owns only field registrations in `condition_registry.py`; Group 2 later owns operator logic there. |
 | 2 — Indicators and conditions | `backend/app/indicators/engine.py`, `registry.py`, `__init__.py`; operator logic in `backend/app/strategies/condition_registry.py`; new `backend/app/strategies/conditions/{tree,operands,evaluator,validation}.py`; tests in `backend/tests/` and `backend/tests/golden/` | Build a drop-in condition package without editing the root engine; Group 5 replaces its old methods. No `tests/golden/` exists; create under backend test root. TradingView CSV remains owner-supplied and explicitly skipped only when absent. |
 | 3 — Pricing, margin, and risk | `backend/app/execution/paper_pricing.py`; `backend/app/risk/{margin_calculator,risk_calculator,risk_guard,models,__init__}.py`; new `backend/app/execution/order_matching.py`, `backend/app/risk/data/margin_params.json`; `backend/tests/` | Replace static/fallback parameters with unverified data records and strict errors. Runtime wiring is reserved for Group 7. |
 | 4 — Analytics | New `backend/app/analytics/{performance,equity,trades,calendar_stats,robustness,report,schema}.py`; `backend/app/backtest/financial.py` compatibility export was created in Group 1 and is not owned here except for the planned analytics rewrite/re-export | Pure API only; engine/API callers migrate in Groups 5 and 8. |
@@ -33,10 +33,10 @@ tests may be extended, but do not assign one defect to multiple groups.
 | D04 | 2 | `backend/tests/test_conditions.py::test_D04_typed_time_and_day_operands` |
 | D05 | 5 | `backend/tests/test_engine_lifecycle.py::test_D05_daily_loss_sign_is_normalized` |
 | D08 | 5 | `backend/tests/test_engine_lifecycle.py::test_D08_buy_put_underlying_stop_is_inverted` |
-| D10 | 1 | `backend/tests/test_slippage.py::test_D10_backtest_and_paper_slippage_units_match` |
-| D11 | 1 | `backend/tests/test_slippage.py::test_D11_slippage_applies_to_entry_and_exit` |
-| D12 | 1 | `backend/tests/test_charges.py::test_D12_unconfigured_charges_raise` |
-| D13 | 1 | `backend/tests/test_canonical_strategy_contract.py::test_D13_absent_stops_are_disabled` |
+| D10 | 3 | `backend/tests/test_paper_execution_task2.py::test_D10_backtest_and_paper_slippage_units_match` |
+| D11 | 1 | `backend/tests/test_group1_foundation.py::test_D11_slippage_applies_to_both_fills` |
+| D12 | 1 | `backend/tests/test_financial_calculations.py::test_D12_engine_does_not_turn_unconfigured_charges_into_zero` |
+| D13 | 7 | `backend/tests/test_strategy_runtime.py::test_D13_absent_stops_are_disabled` |
 | D14 | 4 | `backend/tests/test_analytics.py::test_D14_undefined_metrics_and_calendar_keys` |
 | D15 | 2 | `backend/tests/test_indicator_engine.py::test_D15_rsi_legacy_alias_matches_wilder_output` |
 | D17 | 5 | `backend/tests/test_engine_lifecycle.py::test_D17_intrabar_stop_gap_and_priority` |
@@ -44,7 +44,7 @@ tests may be extended, but do not assign one defect to multiple groups.
 | D19 | 5 | `backend/tests/test_upstox_derivative_expiries.py::test_D19_synthetic_fallback_is_flagged_and_session_safe` |
 | D21 | 5 | `backend/tests/test_engine_lifecycle.py::test_D21_expiry_settlement_does_not_abort` |
 | D22 | 5 | `backend/tests/test_engine_lifecycle.py::test_D22_point_in_time_contract_metadata` |
-| D23 | 1 | `backend/tests/test_market_calendar.py::test_D23_holiday_and_special_session_gate` |
+| D23 | 1 | `backend/tests/test_group1_foundation.py::test_D23_calendar_adjusts_holiday_expiry_and_uses_special_session` |
 | D24 | 2 | `backend/tests/test_conditions.py::test_D24_legacy_precedence_is_standard_and_warned` |
 | D26 | 2 | `backend/tests/test_indicator_engine.py::test_D26_ichimoku_displacement_and_chikou_rejection` |
 | D27 | 2 | `backend/tests/test_conditions.py::test_D27_equality_tolerance_and_missing_between_bound` |
@@ -55,9 +55,9 @@ tests may be extended, but do not assign one defect to multiple groups.
 | D43 | 7 | `backend/tests/test_strategy_runtime.py::test_D43_guard_receives_open_positions_and_quote_context` |
 | D44 | 3 | `backend/tests/test_risk_engine_task3.py::test_D44_unbounded_payoff_returns_none` |
 | D45 | 3 | `backend/tests/test_paper_execution_task2.py::test_D45_depth_vwap_partial_stale_and_one_sided` |
-| D46 | 1 | `backend/tests/test_provenance.py::test_D46_only_actual_quote_provenance_is_accepted` |
+| D46 | 1 | `backend/tests/test_group1_foundation.py::test_D46_only_actual_quote_provenance_is_accepted` |
 | D47 | 7 | `backend/tests/test_paper_execution_task2.py::test_D47_unwind_requires_executable_quote` |
-| D48 | 1 | `backend/tests/test_charges.py::test_D48_charge_adapters_have_identical_totals` |
+| D48 | 1 | `backend/tests/test_group1_foundation.py::test_D48_charge_adapters_agree_for_fifty_deterministic_fills` |
 | D50 | 4 | `backend/tests/test_analytics.py::test_D50_daily_mtm_sharpe_and_drawdown_basis` |
 | D60 | 7 | `backend/tests/test_strategy_runtime.py::test_D60_tick_storm_does_not_reload_history` |
 | D63 | 7 | `backend/tests/test_strategy_runtime.py::test_D63_exit_reason_maps_by_enum` |
@@ -66,9 +66,9 @@ tests may be extended, but do not assign one defect to multiple groups.
 | D71 | 8 | `frontend/src/utils/strategyReport.test.ts::test_D71_empty_metrics_show_no_fabricated_values` |
 | D72 | 8 | `frontend/src/utils/strategyReport.test.ts::test_D72_report_uses_explicit_equity_and_margin_inputs` |
 | D73 | 8 | `backend/tests/test_backtest_analytics.py::test_D73_router_uses_shared_templates_and_ist_dates` |
-| D81 | 1 | `backend/tests/test_canonical_strategy_contract.py::test_D81_negative_daily_loss_migrates_with_warning` |
+| D81 | 1 | `backend/tests/test_canonical_strategy_contract.py::test_D81_v1_migration_normalizes_exits_reentry_slippage_and_daily_loss` |
 | D100 | 3 | `backend/tests/test_risk_engine_task3.py::test_D100_max_drawdown_tracks_running_peak` |
-| D101 | 1 | `backend/tests/test_charges.py::test_D101_invalid_charge_date_is_not_wall_clock_fallback` |
+| D101 | 1 | `backend/tests/test_group1_foundation.py::test_D101_charge_adapters_reject_missing_or_invalid_dates` |
 | D102 | 7 | `backend/tests/test_paper_execution_task2.py::test_D102_partial_exit_does_not_recharge_entry_costs` |
 | D103 | 5 | `backend/tests/test_upstox_derivative_expiries.py::test_D103_shared_expiry_cache_is_bounded` |
 

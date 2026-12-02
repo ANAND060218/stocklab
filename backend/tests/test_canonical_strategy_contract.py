@@ -7,6 +7,7 @@ from algoverse_unified_engine import AlgoverseEngine
 from backend.app.strategies.canonical_schema import (
     build_execution_plan,
     capability_registry,
+    migrate_strategy_config,
     validate_canonical_strategy,
 )
 
@@ -53,6 +54,7 @@ class CanonicalStrategyContractTests(unittest.TestCase):
             "timeframe": "5m",
             "capital": 100_000,
             "slippage": 0,
+            "transaction_costs": {"exchange": "NSE"},
             "trading_window": {
                 "start_time": "09:15",
                 "end_time": "15:14",
@@ -223,6 +225,94 @@ class CanonicalStrategyContractTests(unittest.TestCase):
             capabilities["indicators"]["BID_ASK_IMBALANCE"]["status"],
             "requires_market_data",
         )
+
+    def test_unknown_nested_config_keys_return_json_paths(self):
+        config = _strategy()
+        config["features"] = {"unrecognized_switch": True}
+        result = validate_canonical_strategy(config)
+
+        self.assertFalse(result["valid"])
+        self.assertTrue(any(
+            issue["path"] == "features.unrecognized_switch"
+            and issue["code"] == "SCHEMA_INVALID"
+            for issue in result["issues"]
+        ))
+        for field in (
+            "risk_management",
+            "exit_rules",
+            "position_sizing",
+            "transaction_costs",
+            "fill_timing",
+        ):
+            config = _strategy()
+            config[field] = {"unrecognized_switch": True}
+            result = validate_canonical_strategy(config)
+            self.assertTrue(any(
+                issue["path"] == f"{field}.unrecognized_switch"
+                for issue in result["issues"]
+            ), field)
+
+    def test_D81_v1_migration_normalizes_exits_reentry_slippage_and_daily_loss(self):
+        config = _strategy()
+        config.update({
+            "schema_version": 1,
+            "slippage": 0.1,
+            "exit_rules": {"stop_loss_points": 12},
+            "features": {
+                "re_entry": True,
+                "max_re_entries": 2,
+                "re_entry_trigger": "on_sl",
+                "breathing_space_candles": 3,
+            },
+            "risk_management": {
+                "daily_max_loss": -1500,
+                "daily_max_profit": None,
+                "transaction_sl_pct": None,
+                "transaction_tp_pct": None,
+            },
+        })
+        migrated, warnings = migrate_strategy_config(config)
+        migrated_again, _ = migrate_strategy_config(migrated)
+
+        self.assertEqual(migrated["schema_version"], 2)
+        self.assertEqual(migrated_again, migrated)
+        self.assertEqual(migrated["exit_rules"]["premium_sl_pts"], 12)
+        self.assertNotIn("stop_loss_points", migrated["exit_rules"])
+        self.assertEqual(migrated["reentry_policy"], {
+            "enabled": True,
+            "max_reentries": 2,
+            "cooldown_candles": 3,
+            "trigger": "on_sl",
+        })
+        self.assertEqual(migrated["risk_management"]["daily_max_loss"], 1500)
+        self.assertIsNone(migrated["risk_management"]["daily_max_profit"])
+        validated = validate_canonical_strategy(config)
+        self.assertIsNone(
+            validated["normalized_config"]["risk_management"]["daily_max_profit"]
+        )
+        self.assertEqual(migrated["slippage"]["mode"], "fixed_points")
+        self.assertTrue(any("premium_sl_pts" in warning for warning in warnings))
+        self.assertTrue(any("daily_max_loss" in warning for warning in warnings))
+
+    def test_zero_stop_and_synthetic_pricing_in_paper_are_rejected(self):
+        config = _strategy()
+        config["risk_management"] = {"transaction_sl_pct": 0}
+        zero_stop = validate_canonical_strategy(config)
+        self.assertFalse(zero_stop["valid"])
+        self.assertTrue(any(
+            issue["path"] == "risk_management.transaction_sl_pct"
+            for issue in zero_stop["issues"]
+        ))
+
+        config = _strategy()
+        config["mode"] = "paper"
+        config["pricing_mode"] = "historical_with_synthetic_fallback"
+        paper_fallback = validate_canonical_strategy(config)
+        self.assertFalse(paper_fallback["execution_ready"])
+        self.assertTrue(any(
+            issue["code"] == "INCOMPATIBLE_PRICING_MODE"
+            for issue in paper_fallback["issues"]
+        ))
 
 
 if __name__ == "__main__":

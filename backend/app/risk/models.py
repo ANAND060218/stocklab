@@ -147,6 +147,9 @@ class ChargeBreakdown:
     effective_stt_schedule: str = ""
     effective_exchange_schedule: str = ""
     effective_date: str = ""
+    cost_basis: str = "UNCONFIGURED"
+    data_verification: str = "UNVERIFIED"
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

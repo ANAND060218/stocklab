@@ -31,6 +31,17 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Application lifespan events."""
     logger.info(f"🚀 {settings.APP_NAME} {settings.APP_VERSION} starting up...")
+    if settings.STRICT_REFERENCE_DATA:
+        from backend.app.costs import validate_charge_profile
+        from backend.app.market.calendar import validate_reference_data
+
+        market_status = validate_reference_data(strict=True)
+        charge_status = validate_charge_profile(strict=True)
+        logger.info(
+            "Verified market reference data (%d documents) and charge profile %s",
+            len(market_status["documents"]),
+            charge_status["profile_id"],
+        )
     await init_db()
     logger.info("✅ Database initialized")
     await workload_manager.start()

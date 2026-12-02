@@ -369,12 +369,15 @@ def _validate_dimension(dimension: VariantDimension) -> None:
         _require_values(
             dimension,
             lambda value: (
-                not isinstance(value, bool)
-                and isinstance(value, (int, float))
-                and math.isfinite(float(value))
-                and value >= 0
+                value is None
+                or (
+                    not isinstance(value, bool)
+                    and isinstance(value, (int, float))
+                    and math.isfinite(float(value))
+                    and value > 0
+                )
             ),
-            "Stop and target percentages must be finite non-negative numbers.",
+            "Stop and target percentages must be None or finite positive numbers.",
         )
     elif dimension.name in {
         "stop_loss_points",

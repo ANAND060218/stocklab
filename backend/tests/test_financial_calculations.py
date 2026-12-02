@@ -4,15 +4,17 @@ from datetime import date
 import pandas as pd
 import pytest
 
+import algoverse_unified_engine as engine_module
 from algoverse_unified_engine import AlgoverseEngine
 from backend.app.backtest.financial import (
     calculate_charges,
+    calculate_margin_requirement,
     calculate_published_charges,
     combine_cost_bases,
-    calculate_margin_requirement,
     performance_metrics,
     transaction_cost_profile,
 )
+from backend.app.costs.charges import ChargeConfigurationError
 
 
 @pytest.mark.parametrize(
@@ -45,7 +47,8 @@ def test_published_option_and_future_fee_periods(
     )
     assert result["exchange_transaction"] == expected_exchange
     assert result["stt"] == expected_stt
-    assert result["cost_basis"] == "EXACT_DATED_RATES"
+    assert result["cost_basis"] == "UNVERIFIED"
+    assert result["data_verification"] == "UNVERIFIED"
     assert result["source_url"] == "https://upstox.com/brokerage-charges/"
     assert result["copied_date"] == "2026-11-14"
 
@@ -108,9 +111,11 @@ def test_earliest_rates_are_approximated_and_unknown_exchange_rates_block_exact_
         segment="Equity",
         strategy_type="delivery",
         exchange="BSE",
+        allow_unconfigured=True,
     )
 
-    assert old_rate["cost_basis"] == "APPROXIMATED_WITH_CURRENT_RATES"
+    assert old_rate["cost_basis"] == "UNVERIFIED"
+    assert any("verification" in warning for warning in old_rate["warnings"])
     assert old_rate["stt"] == 20
     assert bse_equity["cost_basis"] == "UNCONFIGURED"
     assert "exchange_transaction" in bse_equity["unconfigured_components"]
@@ -119,6 +124,7 @@ def test_earliest_rates_are_approximated_and_unknown_exchange_rates_block_exact_
         "EXACT_DATED_RATES",
         "APPROXIMATED_WITH_CURRENT_RATES",
     ]) == "APPROXIMATED_WITH_CURRENT_RATES"
+    assert combine_cost_bases(["EXACT_DATED_RATES", "UNVERIFIED"]) == "UNVERIFIED"
     assert combine_cost_bases(["EXACT_DATED_RATES", "UNCONFIGURED"]) == "UNCONFIGURED"
 
 
@@ -141,7 +147,7 @@ def test_published_fee_schedule_uses_latest_known_rates_after_copy_date():
     )
 
     for result in (option_result, futures_result):
-        assert result["cost_basis"] == "APPROXIMATED_WITH_CURRENT_RATES"
+        assert result["cost_basis"] == "UNVERIFIED"
         assert result["unconfigured_components"] == []
         assert any("latest known" in warning for warning in result["warnings"])
         assert result["source_url"] == "https://upstox.com/brokerage-charges/"
@@ -162,6 +168,7 @@ def test_post_copy_date_does_not_hide_genuinely_unconfigured_rates():
         segment="Equity",
         strategy_type="delivery",
         exchange="BSE",
+        allow_unconfigured=True,
     )
     assert result["cost_basis"] == "UNCONFIGURED"
     assert "exchange_transaction" in result["unconfigured_components"]
@@ -305,11 +312,80 @@ def test_engine_persists_configured_charges_separately_from_gross_profit():
     assert trade["gross_profit"] > trade["profit"]
     assert trade["transaction_costs"] > 0
     assert result["transaction_costs_included"] is True
-    assert result["transaction_cost_profile"]["status"] == "loaded"
+    assert result["transaction_cost_profile"]["status"] == "unverified"
     assert result["transaction_cost_profile"]["profile_id"] == "upstox_public_schedule"
+    assert result["data_verification"] == "UNVERIFIED"
     assert trade["duration_seconds"] == 300
-    assert trade["legs"][0]["entry_fill"]["fill_price_provenance"] == "CONFIGURED_MODEL"
-    assert trade["legs"][0]["exit_fill"]["market_price_provenance"] == "ACTUAL_HISTORICAL"
+    assert trade["data_verification"] == "UNVERIFIED"
+    leg = trade["legs"][0]
+    assert leg["entry_fill"]["fill_price"] == 100.05
+    assert leg["exit_fill"]["fill_price"] == 109.95
+    # BUY entry and SELL exit each pay ₹0.05 per share; the charge bases use those fills.
+    expected_entry = calculate_published_charges(
+        leg["entry_fill"]["fill_price"] * leg["qty"],
+        side="BUY",
+        trade_date=date(2026, 1, 5),
+        segment="Equity",
+        strategy_type="intraday",
+        exchange="NSE",
+    )["total"]
+    expected_exit = calculate_published_charges(
+        leg["exit_fill"]["fill_price"] * leg["qty"],
+        side="SELL",
+        trade_date=date(2026, 1, 5),
+        segment="Equity",
+        strategy_type="intraday",
+        exchange="NSE",
+    )["total"]
+    assert leg["entry_charges"] == expected_entry
+    assert leg["exit_charges"] == expected_exit
+    assert trade["slippage_cost"] == pytest.approx(0.1)
+    assert trade["profit"] == pytest.approx(
+        trade["gross_profit"] - trade["slippage_cost"] - trade["transaction_costs"]
+    )
+    assert leg["entry_fill"]["fill_price_provenance"] == "CONFIGURED_MODEL"
+    assert leg["exit_fill"]["market_price_provenance"] == "ACTUAL_HISTORICAL"
+
+
+def test_D12_engine_does_not_turn_unconfigured_charges_into_zero(monkeypatch):
+    candles = pd.DataFrame(
+        {
+            "open": [100, 100, 110],
+            "high": [101, 101, 111],
+            "low": [99, 99, 109],
+            "close": [100, 100, 110],
+            "volume": [10, 10, 10],
+        },
+        index=pd.date_range(
+            "2026-01-05 09:15",
+            periods=3,
+            freq="5min",
+            tz="Asia/Kolkata",
+        ),
+    )
+    config = {
+        "instrument": "RELIANCE",
+        "capital": 100_000,
+        "pricing_mode": "historical",
+        "transaction_costs": {"exchange": "NSE"},
+        "cases": [{
+            "entry_when": [{"lhs": "Time", "op": ">=", "rhs_value": "09:20"}],
+            "exit_when": [{"lhs": "Time", "op": ">=", "rhs_value": "09:25"}],
+            "legs": [{"segment": "Equity", "action": "Buy", "lots": 1}],
+        }],
+    }
+
+    monkeypatch.setattr(
+        engine_module,
+        "calculate_published_charges",
+        lambda *args, **kwargs: {
+            "total": None,
+            "unconfigured_components": ["exchange_transaction"],
+        },
+    )
+
+    with pytest.raises(ChargeConfigurationError, match="exchange_transaction"):
+        asyncio.run(AlgoverseEngine(config).run(candles))
 
 
 def test_engine_applies_dated_costs_and_price_provenance():
@@ -342,9 +418,9 @@ def test_engine_applies_dated_costs_and_price_provenance():
 
     result = asyncio.run(AlgoverseEngine(config).run(candles))
 
-    assert result["transaction_cost_profile"]["status"] == "loaded"
+    assert result["transaction_cost_profile"]["status"] == "unverified"
     assert result["transaction_costs_included"] is True
-    assert result["cost_basis"] == "EXACT_DATED_RATES"
+    assert result["cost_basis"] == "UNVERIFIED"
     assert result["transaction_costs_total"] > 0
     assert result["price_provenance"] == "ACTUAL_HISTORICAL"
     trade = result["trades"][0]

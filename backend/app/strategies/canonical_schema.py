@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from copy import deepcopy
 from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from backend.app.execution.slippage import SlippageModel
 from backend.app.indicators import (
     DEFAULT_INDICATORS,
     indicator_aliases,
@@ -32,7 +34,11 @@ OPTION_STRIKES = {
 
 
 class ContractModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+        allow_inf_nan=False,
+    )
 
 
 class ConditionNode(ContractModel):
@@ -50,11 +56,11 @@ class ConditionNode(ContractModel):
     rhs_offset: int = Field(default=0, ge=0)
     lookback: int = Field(default=0, ge=0)
     join: Literal["AND", "OR"] = "AND"
-    conditions: list["ConditionNode"] | None = None
-    children: list["ConditionNode"] | None = None
+    conditions: list[ConditionNode] | None = None
+    children: list[ConditionNode] | None = None
 
     @model_validator(mode="after")
-    def require_expression_or_group(self) -> "ConditionNode":
+    def require_expression_or_group(self) -> ConditionNode:
         if self.conditions is None and self.children is None and not (self.lhs or self.indicator):
             raise ValueError("A condition requires lhs or a nested conditions/children group.")
         if self.conditions is not None and not self.conditions:
@@ -92,7 +98,7 @@ class StrikeSelectorDefinition(ContractModel):
     target_delta: float | None = Field(default=None, ge=-1, le=1)
 
     @model_validator(mode="after")
-    def validate_selector_fields(self) -> "StrikeSelectorDefinition":
+    def validate_selector_fields(self) -> StrikeSelectorDefinition:
         required_fields = {
             "DISTANCE_POINTS": {"distance_points", "moneyness"},
             "PERCENT_UNDERLYING": {"percent", "moneyness"},
@@ -136,12 +142,12 @@ class LegDefinition(ContractModel):
     option_type: Literal["CE", "PE"] | None = None
     lots: int = Field(default=1, gt=0)
     quantity: int | None = Field(default=None, gt=0)
-    stop_loss_pct: float | None = Field(default=None, ge=0)
-    take_profit_pct: float | None = Field(default=None, ge=0)
+    stop_loss_pct: float | None = Field(default=None, gt=0)
+    take_profit_pct: float | None = Field(default=None, gt=0)
     sl_type: Literal["pct", "pts"] | None = "pct"
-    stop_loss_pts: float | None = Field(default=None, ge=0)
+    stop_loss_pts: float | None = Field(default=None, gt=0)
     tp_type: Literal["pct", "pts"] | None = "pct"
-    take_profit_pts: float | None = Field(default=None, ge=0)
+    take_profit_pts: float | None = Field(default=None, gt=0)
 
 
 class CaseDefinition(ContractModel):
@@ -151,12 +157,12 @@ class CaseDefinition(ContractModel):
     entry_when: list[ConditionNode] = Field(default_factory=list)
     exit_when: list[ConditionNode] = Field(default_factory=list)
     legs: list[LegDefinition]
-    stop_loss_pct: float | None = Field(default=None, ge=0)
-    take_profit_pct: float | None = Field(default=None, ge=0)
+    stop_loss_pct: float | None = Field(default=None, gt=0)
+    take_profit_pct: float | None = Field(default=None, gt=0)
     sl_type: Literal["pct", "pts"] | None = "pct"
-    stop_loss_pts: float | None = Field(default=None, ge=0)
+    stop_loss_pts: float | None = Field(default=None, gt=0)
     tp_type: Literal["pct", "pts"] | None = "pct"
-    take_profit_pts: float | None = Field(default=None, ge=0)
+    take_profit_pts: float | None = Field(default=None, gt=0)
 
 
 class FixedTrailingStopDefinition(ContractModel):
@@ -166,8 +172,10 @@ class FixedTrailingStopDefinition(ContractModel):
 
 
 class ExitRulesDefinition(ContractModel):
-    stop_loss_points: float | None = Field(default=None, gt=0)
-    take_profit_points: float | None = Field(default=None, gt=0)
+    underlying_sl_pts: float | None = Field(default=None, gt=0)
+    underlying_tp_pts: float | None = Field(default=None, gt=0)
+    premium_sl_pts: float | None = Field(default=None, gt=0)
+    premium_tp_pts: float | None = Field(default=None, gt=0)
     reward_to_risk: float | None = Field(default=None, gt=0)
     max_holding_candles: int | None = Field(default=None, gt=0)
     square_off_time: str | None = Field(
@@ -177,18 +185,132 @@ class ExitRulesDefinition(ContractModel):
     fixed_trailing_stop: FixedTrailingStopDefinition | None = None
 
     @model_validator(mode="after")
-    def validate_point_exit_relationship(self) -> "ExitRulesDefinition":
-        if self.reward_to_risk is not None and (
-            self.stop_loss_points is None or self.take_profit_points is not None
-        ):
+    def validate_point_exit_relationship(self) -> ExitRulesDefinition:
+        has_stop = self.underlying_sl_pts is not None or self.premium_sl_pts is not None
+        has_target = self.underlying_tp_pts is not None or self.premium_tp_pts is not None
+        if self.reward_to_risk is not None and (not has_stop or has_target):
             raise ValueError(
-                "reward_to_risk requires stop_loss_points and excludes take_profit_points."
+                "reward_to_risk requires stop_loss_points (underlying_sl_pts or premium_sl_pts) and excludes take-profit points."
             )
         return self
 
 
+class FeaturesDefinition(ContractModel):
+    cooldown_candles: int = Field(default=0, ge=0)
+    breathing_space_candles: int = Field(default=0, ge=0)
+    move_sl_to_cost: bool = False
+    move_to_cost_trigger_pct: float = Field(default=15.0, gt=0)
+    trailing_stop_loss: bool = False
+    trail_when_pct: float = Field(default=10.0, gt=0)
+    trail_by_pct: float = Field(default=5.0, gt=0)
+
+
+class RiskManagementDefinition(ContractModel):
+    max_transactions_per_day: int | None = Field(default=None, ge=0)
+    daily_max_profit: float | None = Field(default=None, ge=0)
+    daily_max_loss: float | None = Field(default=None, ge=0)
+    transaction_sl_pct: float | None = Field(default=None, gt=0)
+    transaction_tp_pct: float | None = Field(default=None, gt=0)
+
+
+class PositionSizingDefinition(ContractModel):
+    mode: Literal["fixed_lots", "pct_capital", "risk_based"] = "fixed_lots"
+    lots: int | None = Field(default=None, gt=0)
+    pct: float | None = Field(default=None, gt=0, le=100)
+    risk_per_trade_pct: float | None = Field(default=None, gt=0, le=100)
+    direction: Literal["BOTH", "LONG_ONLY", "SHORT_ONLY"] = "BOTH"
+
+
+class ReentryPolicyDefinition(ContractModel):
+    enabled: bool = False
+    max_reentries: int = Field(default=0, ge=0)
+    cooldown_candles: int = Field(default=0, ge=0)
+    trigger: Literal["on_sl", "on_target", "on_any", "none"] = "none"
+
+
+class TradingWindowDefinition(ContractModel):
+    start_time: str = "09:15"
+    end_time: str = "15:15"
+    days_of_week: list[int] | None = None
+
+    @model_validator(mode="after")
+    def validate_times(self) -> TradingWindowDefinition:
+        time_pattern = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+        if not time_pattern.fullmatch(self.start_time):
+            raise ValueError("start_time must use HH:MM 24-hour time.")
+        if not time_pattern.fullmatch(self.end_time):
+            raise ValueError("end_time must use HH:MM 24-hour time.")
+        return self
+
+
+class FillTimingDefinition(ContractModel):
+    mode: Literal["next_open", "same_close"] = "next_open"
+    latency_seconds: float = Field(default=0, ge=0)
+
+
+class TransactionCostsDefinition(ContractModel):
+    exchange: Literal["NSE", "BSE"] | None = None
+    profile_name: str | None = None
+    source: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    brokerage_rate: float | None = Field(default=None, ge=0)
+    exchange_transaction_rate: float | None = Field(default=None, ge=0)
+    gst_rate: float | None = Field(default=None, ge=0)
+    stt_rate: float | None = Field(default=None, ge=0)
+    sebi_rate: float | None = Field(default=None, ge=0)
+    stamp_duty_rate: float | None = Field(default=None, ge=0)
+    ipft_rate: float | None = Field(default=None, ge=0)
+    other_rate: float | None = Field(default=None, ge=0)
+
+
+class MarginModelDefinition(ContractModel):
+    profile_name: str | None = None
+    source: str | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None
+    margin_per_lot: float | None = Field(default=None, gt=0)
+    margin_percent: float | None = Field(default=None, gt=0, le=100)
+
+
+class DataRequirementsDefinition(ContractModel):
+    historical: bool = True
+    live: bool = False
+    volume: bool = False
+    options: bool = False
+    required_timeframes: list[str] = Field(default_factory=list)
+
+
+class ExecutionAssumptionsDefinition(ContractModel):
+    fill_mode: Literal["market", "limit"] = "market"
+    allow_partial_fills: bool = False
+    fill_on_next_bar: bool = True
+    include_exit_bar: bool = True
+
+
+class StrategyMetadataDefinition(ContractModel):
+    version: int | None = Field(default=None, ge=1)
+    category: str | None = None
+    market_outlook: str | None = None
+    volatility_outlook: str | None = None
+    risk_profile: str | None = None
+    maximum_theoretical_risk: str | None = None
+    purpose: str | None = None
+    ideal_market_conditions: str | None = None
+    when_to_use: str | None = None
+    when_to_avoid: str | None = None
+    entry_profile: str | None = None
+    leg_count: int | None = Field(default=None, ge=0)
+    strike_relationship: str | None = None
+    expiry_relationship: str | None = None
+    risk_acknowledgement_required: bool | None = None
+    risk_acknowledged: bool | None = None
+    risk_warning: str | None = None
+    alternate_configuration: str | None = None
+
+
 class StrategyDefinition(ContractModel):
-    schema_version: int = Field(default=CANONICAL_SCHEMA_VERSION, ge=1, le=CANONICAL_SCHEMA_VERSION)
+    schema_version: Literal[2] = 2
     id: str | None = None
     name: str | None = None
     description: str | None = None
@@ -197,29 +319,40 @@ class StrategyDefinition(ContractModel):
     instrument: str
     segment: str | None = None
     strategy_type: Literal["intraday", "positional"] = "intraday"
+    mode: Literal["backtest", "paper", "live"] = "backtest"
     timeframe: str
-    pricing_mode: Literal["historical"] = "historical"
+    pricing_mode: Literal[
+        "historical",
+        "historical_with_synthetic_fallback",
+        "live_quotes",
+    ] = "historical"
+    engine_version: str | None = None
     from_date: date | None = None
     to_date: date | None = None
     days: int | None = Field(default=None, ge=1, le=3650)
     capital: float | None = Field(default=None, gt=0)
-    slippage: float = Field(default=0, ge=0)
-    features: dict[str, Any] = Field(default_factory=dict)
-    trading_window: dict[str, Any] = Field(default_factory=dict)
-    risk_management: dict[str, Any] = Field(default_factory=dict)
+    slippage: SlippageModel = Field(
+        default_factory=lambda: SlippageModel(value=0.05)
+    )
+    fill_timing: FillTimingDefinition = Field(default_factory=FillTimingDefinition)
+    features: FeaturesDefinition = Field(default_factory=FeaturesDefinition)
+    trading_window: TradingWindowDefinition = Field(default_factory=TradingWindowDefinition)
+    risk_management: RiskManagementDefinition = Field(default_factory=RiskManagementDefinition)
     exit_rules: ExitRulesDefinition = Field(default_factory=ExitRulesDefinition)
-    transaction_costs: dict[str, Any] = Field(default_factory=dict)
-    margin_model: dict[str, Any] = Field(default_factory=dict)
-    reentry_policy: dict[str, Any] = Field(default_factory=dict)
-    execution_assumptions: dict[str, Any] = Field(default_factory=dict)
-    data_requirements: dict[str, Any] = Field(default_factory=dict)
-    position_sizing: dict[str, Any] = Field(default_factory=dict)
+    transaction_costs: TransactionCostsDefinition = Field(default_factory=TransactionCostsDefinition)
+    margin_model: MarginModelDefinition = Field(default_factory=MarginModelDefinition)
+    reentry_policy: ReentryPolicyDefinition = Field(default_factory=ReentryPolicyDefinition)
+    execution_assumptions: ExecutionAssumptionsDefinition = Field(default_factory=ExecutionAssumptionsDefinition)
+    data_requirements: DataRequirementsDefinition = Field(default_factory=DataRequirementsDefinition)
+    position_sizing: PositionSizingDefinition = Field(default_factory=PositionSizingDefinition)
     indicator_config: list[dict[str, Any] | IndicatorDefinition] | None = None
     cases: list[CaseDefinition] = Field(min_length=1)
-    strategy_metadata: dict[str, Any] = Field(default_factory=dict)
+    strategy_metadata: StrategyMetadataDefinition = Field(
+        default_factory=StrategyMetadataDefinition
+    )
 
     @model_validator(mode="after")
-    def validate_timeframe(self) -> "StrategyDefinition":
+    def validate_timeframe(self) -> StrategyDefinition:
         if self.timeframe not in SUPPORTED_TIMEFRAMES:
             raise ValueError(f"Unsupported timeframe '{self.timeframe}'.")
         if self.from_date and self.to_date and self.from_date > self.to_date:
@@ -239,35 +372,133 @@ def strategy_json_schema() -> dict[str, Any]:
 
 
 def migrate_strategy_config(config: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """Add only documented compatibility defaults; never discard unknown fields."""
-    migrated = dict(config)
+    """Migrate stored v1 strategy contracts without mutating or dropping unknown data."""
+    migrated = deepcopy(config)
     warnings: list[str] = []
-    if "schema_version" not in migrated:
+    version = migrated.get("schema_version", 1)
+    if type(version) is not int or version not in {1, CANONICAL_SCHEMA_VERSION}:
+        raise ValueError(f"Unsupported strategy schema_version: {version!r}.")
+    if version == 1:
         migrated["schema_version"] = CANONICAL_SCHEMA_VERSION
         warnings.append(
-            "Legacy strategy had no schema_version; interpreted with backward-compatible defaults."
+            "Legacy schema_version 1 was migrated to canonical schema_version 2."
         )
     if "operator" in migrated and "op" not in migrated:
         migrated["op"] = migrated["operator"]
         warnings.append("Legacy operator alias was normalized to op.")
-    if not migrated.get("reentry_policy"):
-        features = migrated.get("features") or {}
-        legacy_re_execute = bool(features.get("re_execute", False))
-        migrated["reentry_policy"] = {
-            "enabled": bool(features.get("re_entry", False) or legacy_re_execute),
-            "max_reentries": features.get(
-                "max_re_entries",
-                1 if legacy_re_execute else 0,
-            ),
-            "cooldown_candles": features.get("re_execute_cooldown_candles", 0),
-        }
-        if legacy_re_execute:
-            warnings.append(
-                "Legacy re_execute is treated as re-entry after exit, subject to the "
-                "daily transaction cap, configured re-entry limit, and no same-candle re-entry."
+    features = migrated.get("features")
+    if not isinstance(features, dict):
+        features = {} if "features" not in migrated else None
+    legacy_reentry_keys = {
+        "re_entry",
+        "re_execute",
+        "max_re_entries",
+        "re_entry_trigger",
+        "breathing_space_candles",
+        "re_execute_cooldown_candles",
+    }
+    if isinstance(features, dict):
+        legacy_reentry_config = any(key in features for key in legacy_reentry_keys)
+        if legacy_reentry_config:
+            legacy_re_execute = bool(features.get("re_execute", False))
+            enabled = bool(features.get("re_entry", False) or legacy_re_execute)
+            trigger = str(features.get("re_entry_trigger") or "").strip().lower()
+            trigger_aliases = {
+                "sl": "on_sl",
+                "stop_loss": "on_sl",
+                "target": "on_target",
+                "take_profit": "on_target",
+                "any": "on_any",
+            }
+            trigger = trigger_aliases.get(trigger, trigger)
+            if not trigger and enabled:
+                trigger = "on_any"
+            if trigger not in {"on_sl", "on_target", "on_any", "none"}:
+                warnings.append(
+                    f"Unknown legacy re-entry trigger {trigger!r}; re-entry trigger disabled."
+                )
+                trigger = "none"
+            existing_policy = migrated.get("reentry_policy")
+            if not isinstance(existing_policy, dict):
+                existing_policy = {}
+            existing_policy = dict(existing_policy)
+            existing_policy.setdefault("enabled", enabled)
+            existing_policy.setdefault(
+                "max_reentries",
+                features.get("max_re_entries", 1 if legacy_re_execute else 0),
             )
-        else:
-            warnings.append("Legacy re-entry settings were normalized into reentry_policy.")
+            existing_policy.setdefault(
+                "cooldown_candles",
+                features.get(
+                    "re_execute_cooldown_candles",
+                    features.get("breathing_space_candles", 0),
+                ),
+            )
+            existing_policy.setdefault("trigger", trigger or "none")
+            migrated["reentry_policy"] = existing_policy
+            for key in legacy_reentry_keys:
+                features.pop(key, None)
+            if legacy_re_execute:
+                warnings.append(
+                    "Legacy re_execute/re-entry settings were normalized into reentry_policy."
+                )
+            else:
+                warnings.append(
+                    "Legacy re-entry settings were normalized into reentry_policy."
+                )
+    if "reentry_policy" not in migrated:
+        migrated["reentry_policy"] = {}
+
+    exit_rules = migrated.get("exit_rules")
+    if isinstance(exit_rules, dict):
+        exit_rules = dict(exit_rules)
+        has_option_legs = any(
+            isinstance(leg, dict)
+            and (
+                str(leg.get("segment", "")).lower() == "option"
+                or leg.get("option_type") in {"CE", "PE"}
+            )
+            for case in (migrated.get("cases") or [])
+            if isinstance(case, dict)
+            for leg in (case.get("legs") or [])
+        )
+        destination = "premium" if has_option_legs else "underlying"
+        for old_key, new_key in (
+            ("stop_loss_points", f"{destination}_sl_pts"),
+            ("take_profit_points", f"{destination}_tp_pts"),
+        ):
+            if old_key in exit_rules:
+                value = exit_rules.pop(old_key)
+                if new_key not in exit_rules:
+                    exit_rules[new_key] = value
+                warnings.append(
+                    f"Legacy {old_key} was mapped to exit_rules.{new_key}."
+                )
+        migrated["exit_rules"] = exit_rules
+
+    risk_management = migrated.get("risk_management")
+    if isinstance(risk_management, dict):
+        risk_management = dict(risk_management)
+        for key in ("daily_max_profit", "daily_max_loss"):
+            value = risk_management.get(key)
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and value < 0
+            ):
+                risk_management[key] = abs(value)
+                warnings.append(
+                    f"Negative {key} was normalized to a positive magnitude."
+                )
+        migrated["risk_management"] = risk_management
+
+    raw_slippage = migrated.get("slippage")
+    if isinstance(raw_slippage, (int, float)) and not isinstance(raw_slippage, bool):
+        migrated["slippage"] = {
+            "mode": "fixed_points",
+            "value": raw_slippage,
+        }
+        warnings.append("Legacy numeric slippage was migrated to fixed_points.")
     return migrated, warnings
 
 
@@ -292,9 +523,14 @@ def _condition_errors(
             _condition_errors(child, names, f"{path}.conditions[{index}]", errors)
         return
     lhs = condition.lhs or condition.indicator
-    if lhs and "TIME" not in lhs.upper() and "DAY" not in lhs.upper():
-        if lhs not in names and lhs not in condition_value_field_schemas():
-            errors.append(_issue(f"{path}.lhs", "UNKNOWN_REFERENCE", f"'{lhs}' is not a configured indicator or candle field."))
+    if (
+        lhs
+        and "TIME" not in lhs.upper()
+        and "DAY" not in lhs.upper()
+        and lhs not in names
+        and lhs not in condition_value_field_schemas()
+    ):
+        errors.append(_issue(f"{path}.lhs", "UNKNOWN_REFERENCE", f"'{lhs}' is not a configured indicator or candle field."))
     operator = canonical_condition_operator(condition.op or condition.operator)
     if operator is None:
         errors.append(_issue(f"{path}.op", "UNSUPPORTED_OPERATOR", "Condition operator is not registered."))
@@ -307,6 +543,9 @@ def _condition_errors(
 
 def _issue(path: str, code: str, description: str, severity: str = "error", blocks: bool = True) -> dict[str, Any]:
     return {
+        "path": path,
+        "code": code,
+        "message": description,
         "field_path": path,
         "error_code": code,
         "description": description,
@@ -321,7 +560,16 @@ def validate_canonical_strategy(config: Any) -> dict[str, Any]:
     issues: list[dict[str, Any]] = []
     if not isinstance(config, dict):
         return {"valid": False, "execution_ready": False, "issues": [_issue("$", "INVALID_TYPE", "Strategy must be a JSON object.")]}
-    migrated, warnings = migrate_strategy_config(config)
+    try:
+        migrated, warnings = migrate_strategy_config(config)
+    except (TypeError, ValueError) as exc:
+        return {
+            "valid": False,
+            "execution_ready": False,
+            "issues": [_issue("schema_version", "SCHEMA_INVALID", str(exc))],
+            "warnings": [],
+            "normalized_config": None,
+        }
     try:
         definition = StrategyDefinition.model_validate(migrated)
     except ValidationError as exc:
@@ -429,7 +677,7 @@ def validate_canonical_strategy(config: Any) -> dict[str, Any]:
             if leg.lots < 1:
                 issues.append(_issue(f"cases[{case_index}].legs[{leg_index}].lots", "INVALID_LOTS", "Lots must be positive."))
         direction = str(
-            definition.position_sizing.get("direction", "BOTH")
+            definition.position_sizing.direction
         ).upper()
         if direction in {"LONG_ONLY", "SHORT_ONLY"}:
             actions = {leg.action.upper() for leg in case.legs}
@@ -443,7 +691,7 @@ def validate_canonical_strategy(config: Any) -> dict[str, Any]:
                     )
                 )
 
-    allowed_weekdays = definition.trading_window.get("days_of_week")
+    allowed_weekdays = definition.trading_window.days_of_week
     if allowed_weekdays is not None and (
         not isinstance(allowed_weekdays, list)
         or any(type(day) is not int or not 0 <= day <= 6 for day in allowed_weekdays)
@@ -456,7 +704,7 @@ def validate_canonical_strategy(config: Any) -> dict[str, Any]:
                 "days_of_week must be a duplicate-free list of weekday numbers from 0 (Monday) to 6 (Sunday).",
             )
         )
-    direction = str(definition.position_sizing.get("direction", "BOTH")).upper()
+    direction = str(definition.position_sizing.direction).upper()
     if direction not in {"LONG_ONLY", "SHORT_ONLY", "BOTH"}:
         issues.append(
             _issue(
@@ -477,8 +725,38 @@ def validate_canonical_strategy(config: Any) -> dict[str, Any]:
             )
         )
 
-    normalized = definition.model_dump(mode="json")
+    normalized = definition.model_dump(mode="json", exclude_unset=True)
+    normalized.setdefault("schema_version", CANONICAL_SCHEMA_VERSION)
+    normalized.setdefault("mode", definition.mode)
+    normalized.setdefault("strategy_type", definition.strategy_type)
+    normalized.setdefault("pricing_mode", definition.pricing_mode)
+    normalized.setdefault("slippage", definition.slippage.model_dump(mode="json"))
+    normalized.setdefault("fill_timing", definition.fill_timing.model_dump(mode="json"))
     normalized["indicator_config"] = indicators
+    if definition.pricing_mode == "historical_with_synthetic_fallback" and definition.mode != "backtest":
+        issues.append(
+            _issue(
+                "pricing_mode",
+                "INCOMPATIBLE_PRICING_MODE",
+                "Synthetic pricing fallback is only valid for backtests.",
+            )
+        )
+    if definition.pricing_mode == "live_quotes" and definition.mode == "backtest":
+        issues.append(
+            _issue(
+                "pricing_mode",
+                "INCOMPATIBLE_PRICING_MODE",
+                "Live quote pricing is only valid for paper or live strategies.",
+            )
+        )
+    if definition.slippage.mode != "fixed_points":
+        issues.append(
+            _issue(
+                "slippage.mode",
+                "UNSUPPORTED_SLIPPAGE_MODE",
+                f"The {definition.slippage.mode} slippage model is not yet wired to every execution engine.",
+            )
+        )
     return {
         "valid": not issues,
         "execution_ready": not any(item["blocks_execution"] for item in issues),

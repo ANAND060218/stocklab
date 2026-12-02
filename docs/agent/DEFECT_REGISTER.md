@@ -18,8 +18,8 @@ not complete or consistent across callers.
 | D08 | CONFIRMED | `algoverse_unified_engine.py:1253-1268` — underlying point-stop direction is derived from BUY/SELL only |
 | D09 | PARTIAL | `canonical_schema.py:169-185`; engine `:949-950` — generic `stop_loss_points`/`take_profit_points` remain ambiguous between underlying and premium |
 | D10 | CONFIRMED | `algoverse_unified_engine.py:245,3044-3046`; `strategy_runtime.py:2958-2960` — absolute `0.05` and percentage `/100` models coexist |
-| D11 | CONFIRMED | `algoverse_unified_engine.py:1342,1372-1373` — raw `entry_premium` and a single `self.slippage * quantity` cost in this close path |
-| D12 | CONFIRMED | `algoverse_unified_engine.py:1399-1400` — `except Exception` sets `leg_trans_costs = 0.0` |
+| D11 | FIXED | `algoverse_unified_engine.py:1375-1445`; `backend/tests/test_financial_calculations.py::test_engine_persists_configured_charges_separately_from_gross_profit`; `backend/tests/test_group1_foundation.py::test_D11_slippage_applies_to_both_fills` — fills use adverse tick-rounded prices, both sides' slippage are counted, and charges use fill turnover |
+| D12 | FIXED | `algoverse_unified_engine.py:69-81,2060-2170`; `backend/app/backtest/financial.py`; `backend/tests/test_financial_calculations.py::test_D12_engine_does_not_turn_unconfigured_charges_into_zero`; `backend/tests/test_group1_foundation.py::test_D12_financial_shim_requires_explicit_unconfigured_opt_in` — null totals raise, and the legacy shim requires explicit opt-in for an UNCONFIGURED result |
 | D13 | CONFIRMED | `algoverse_unified_engine.py:1599-1602,2286-2289` — `or ... 25.0` / `or ... 50.0` SL/TP fallbacks |
 | D14 | CONFIRMED | `algoverse_unified_engine.py:3280,3308,3324-3325,3352-3359,3371,3392` — fabricated PF/streak fallback, drawdown days, month-only grouping, credits/risk |
 | D15 | CONFIRMED | `algoverse_unified_engine.py:512-520` — RSI is recomputed with `ewm(alpha=1/14, adjust=False)` and replaces `rsi_14` |
@@ -30,7 +30,7 @@ not complete or consistent across callers.
 | D20 | PARTIAL | `backend/app/risk/margin_calculator.py:129-145` — short margin is an approximate fixed-rate calculation; no unified scenario-payoff estimator is wired to backtest |
 | D21 | CONFIRMED | `backend/app/market_data/upstox_derivatives.py:1988-1993` — request range is capped at expiry and fails when it no longer overlaps |
 | D22 | CONFIRMED | `algoverse_unified_engine.py:82-111,231-232,1531` — static lot/strike maps and a hardcoded expiry fallback remain |
-| D23 | CONFIRMED | `backend/app/market_data/live_candles.py:103-110` — market open is `weekday() < 5` plus session clock |
+| D23 | FIXED | `backend/app/market/calendar.py`; `backend/tests/test_group1_foundation.py::test_D23_calendar_adjusts_holiday_expiry_and_uses_special_session` — market sessions and holiday-adjusted expiries use the calendar loader; owner data remains unverified |
 | D24 | CONFIRMED | `algoverse_unified_engine.py:832-868` — flat condition lists are combined sequentially using each condition's `join` |
 | D25 | PARTIAL | `algoverse_unified_engine.py:298,661,703,712` — indicator preparation catches broad errors and unknown operator/reference paths can return `False`; schema catches only validated entrypoints |
 | D26 | CONFIRMED | `backend/app/indicators/engine.py:1090-1103` — Senkou values are not displaced and Chikou is emitted as the source series |
@@ -46,9 +46,9 @@ not complete or consistent across callers.
 | D43 | CONFIRMED | `paper_execution.py:249-257`; `risk_guard.py:255-267` — pre-trade call omits quote/open-position inputs; emergency check is only defined here |
 | D44 | CONFIRMED | `backend/app/risk/risk_calculator.py:43-64,139-203` — unbounded outcomes use `-1.0`; payoff is sampled over a finite spot range |
 | D45 | CONFIRMED | `backend/app/execution/paper_pricing.py:137-146,295-326,386-403` — age parameter is unused; fills use top level; one-sided LTP fallback and percent slip remain |
-| D46 | CONFIRMED | `backend/app/execution/strategy_runtime.py:763-776` — `CONFIGURED_MODEL`, any `ACTUAL_` prefix, and any Upstox text pass as actual quote provenance |
+| D46 | FIXED | `backend/app/models/enums.py`; `backend/tests/test_group1_foundation.py::test_D46_only_actual_quote_provenance_is_accepted` — only the three explicit actual quote sources are accepted |
 | D47 | CONFIRMED | `backend/app/execution/paper_execution.py:518-530` — unwind uses a price fallback and records zero gross P&L/charges |
-| D48 | CONFIRMED | `financial.py:115-263`; `execution/upstox_charge_calculator.py`; `risk/charge_calculator.py` — three independent charge implementations; GST bases/formulas are separately coded |
+| D48 | FIXED | `backend/app/costs/charges.py`; charge adapters; `backend/tests/test_group1_foundation.py::test_D48_charge_adapters_agree_for_fifty_deterministic_fills` — all three public charge entry points delegate to the same calculations and agree across 50 deterministic trades |
 | D49 | PARTIAL | `financial.py:143-160,222-263`; engine `:3375` — incomplete charge configuration can yield a zero total/UNCONFIGURED basis; profile path otherwise has dated rates |
 | D50 | CONFIRMED | `backend/app/backtest/financial.py:527-580` — population variance, fabricated undefined outputs, and `drawdown_basis="mark_to_market_equity"` even for input-interval equity |
 | D60 | CONFIRMED | `backend/app/execution/strategy_runtime.py:1426` — `None` targets on tick/reconcile cause `_process_cycle` to scan all eligible strategy groups |
@@ -63,17 +63,17 @@ not complete or consistent across callers.
 | D72 | CONFIRMED | `strategyReport.ts:537-575,1032-1034,1144-1148` — chart derives equity/drawdown and capital card displays final equity; counts are trade-level |
 | D73 | CONFIRMED | `backend/app/api/backtest.py:452,470,499-808,899` — fake metrics, five duplicated templates, and server-local `datetime.now().date()` |
 | D80 | PARTIAL | `canonical_schema.py:35,169-202,208-222` — some strict v2 models exist, but key nested settings are untyped dictionaries and exit names/config semantics are incomplete |
-| D81 | CONFIRMED | `backend/app/api/backtest.py:527-532`; `strategies/algoverse_templates.py:158-162` — a router template stores `daily_max_loss: -15000` |
+| D81 | FIXED | `backend/app/strategies/canonical_schema.py`; `backend/tests/test_canonical_strategy_contract.py::CanonicalStrategyContractTests::test_D81_v1_migration_normalizes_exits_reentry_slippage_and_daily_loss` — negative daily-loss magnitudes are normalized with a warning |
 | D100 | CONFIRMED | **Fresh audit:** `backend/app/risk/risk_calculator.py:223-263` — `max_drawdown_pct` is assigned the current drawdown, not a tracked historical maximum |
-| D101 | CONFIRMED | **Fresh audit:** `execution/upstox_charge_calculator.py:49-59`; `risk/charge_calculator.py:34-43` — invalid/omitted dates fall back to wall-clock IST date |
+| D101 | FIXED | **Fresh audit:** `backend/app/costs/charges.py`; `backend/tests/test_group1_foundation.py::test_D101_charge_adapters_reject_missing_or_invalid_dates` — invalid or missing fill dates fail; adapters no longer substitute wall-clock dates |
 | D102 | CONFIRMED | **Fresh audit:** `backend/app/execution/paper_execution.py:692-701` — each partial close calls round-trip charges for `filled_close_qty`, recharging entry-side costs |
 | D103 | CONFIRMED | **Fresh audit:** `backend/app/market_data/upstox_derivatives.py:162,528-565` — class-level expiry cache has no bound/expiry/prune path |
 
 ## Counts
 
-- Seed register: **40 CONFIRMED, 15 PARTIAL, 1 ALREADY_FIXED** (56 seed items).
+- Seed register: **33 CONFIRMED, 7 FIXED, 15 PARTIAL, 1 ALREADY_FIXED** (56 seed items).
 - Independent audit: **4 additional CONFIRMED** (D100–D103).
-- Current confirmed total: **44**. No seed item was marked NOT_FOUND or NEEDS_DECISION.
+- Current known total: **44 confirmed at discovery; 7 fixed, 37 still confirmed, 15 partial, 1 already fixed**. No seed item was marked NOT_FOUND or NEEDS_DECISION.
 
 Group and proving-test ownership for every confirmed item is in
 `PLAN.md`'s defect-to-test map. Partial/already-fixed findings stay visible and

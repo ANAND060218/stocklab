@@ -833,6 +833,7 @@ def test_explicitly_disabled_reentry_blocks_a_second_entry():
     config = {
         "instrument": "RELIANCE",
         "capital": 100_000,
+        "transaction_costs": {"exchange": "NSE"},
         "risk_management": {"max_transactions_per_day": 3},
         "reentry_policy": {"enabled": False},
         "cases": [{
@@ -868,6 +869,7 @@ def test_reentry_limit_resets_for_each_trading_day():
     config = {
         "instrument": "RELIANCE",
         "capital": 100_000,
+        "transaction_costs": {"exchange": "NSE"},
         "risk_management": {"max_transactions_per_day": 3},
         "reentry_policy": {"enabled": True, "max_reentries": 1},
         "cases": [{
@@ -904,6 +906,7 @@ def test_reentry_cooldown_starts_on_a_later_candle():
     config = {
         "instrument": "RELIANCE",
         "capital": 100_000,
+        "transaction_costs": {"exchange": "NSE"},
         "risk_management": {"max_transactions_per_day": 3},
         "reentry_policy": {
             "enabled": True,
@@ -942,6 +945,7 @@ def test_legacy_re_execute_migrates_to_explicit_reentry_policy():
         "enabled": True,
         "max_reentries": 2,
         "cooldown_candles": 0,
+        "trigger": "on_any",
     }
     assert any("legacy re_execute" in warning.lower() for warning in warnings)
 

@@ -45,6 +45,7 @@ def _strategy():
         "timeframe": "5m",
         "capital": 100_000,
         "slippage": 0,
+        "transaction_costs": {"exchange": "NSE"},
         "strategy_type": "intraday",
         "trading_window": {
             "start_time": "09:15",
@@ -52,9 +53,10 @@ def _strategy():
         },
         "risk_management": {
             "max_transactions_per_day": 1,
-            "transaction_sl_pct": 0,
-            "transaction_tp_pct": 0,
+            "transaction_sl_pct": None,
+            "transaction_tp_pct": None,
         },
+        "position_sizing": {"mode": "fixed_lots", "lots": 1, "direction": "BOTH"},
         "cases": [{
             "case_id": 1,
             "entry_when": [{
@@ -416,7 +418,7 @@ def test_variant_batch_matches_standard_engine_trade_for_trade():
         "op": ">",
         "rhs_value": 99,
     })
-    base["risk_management"]["transaction_sl_pct"] = 0
+    base["risk_management"]["transaction_sl_pct"] = None
     space = VariantSpace(
         spec_version=1,
         base_strategy=base,
@@ -439,12 +441,12 @@ def test_variant_batch_matches_standard_engine_trade_for_trade():
             VariantDimension(
                 name="stop_loss_percent",
                 path="/risk_management/transaction_sl_pct",
-                values=[0, 5],
+                values=[None, 5],
             ),
             VariantDimension(
                 name="take_profit_percent",
                 path="/risk_management/transaction_tp_pct",
-                values=[0, 5],
+                values=[None, 5],
             ),
         ],
     )

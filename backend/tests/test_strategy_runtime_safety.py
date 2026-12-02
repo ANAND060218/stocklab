@@ -361,14 +361,16 @@ class StrategyRuntimeSafetyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(instance.current_position, "LONG")
         self.assertEqual(instance.position_qty, 7)
-        self.assertAlmostEqual(instance.realized_pnl, 14.53, places=2)
-        self.assertAlmostEqual(runtime["daily_pnl"], 14.53, places=2)
+        # ₹15 gross less the centralized ₹0.83 two-fill charge result is ₹14.17.
+        self.assertAlmostEqual(instance.realized_pnl, 14.17, places=2)
+        self.assertAlmostEqual(runtime["daily_pnl"], 14.17, places=2)
         self.assertNotIn("pending_order", runtime)
         self.assertEqual(strategy.status, StrategyStatusEnum.PAUSED)
         trade = db.add.call_args.args[0]
         self.assertEqual(trade.quantity, 3)
         self.assertEqual(trade.gross_pnl, 15.0)
-        self.assertEqual(trade.net_pnl, 14.53)
+        self.assertAlmostEqual(trade.total_charges, 0.83, places=2)
+        self.assertEqual(trade.net_pnl, 14.17)
 
 
 if __name__ == "__main__":

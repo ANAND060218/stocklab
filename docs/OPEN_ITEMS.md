@@ -14,7 +14,7 @@ until the owner verifies the source and effective dates.
 | Historical lot sizes | Underlying, effective-from/to dates, Upstox instrument-master or exchange circular | `backend/app/market/data/lot_sizes.json` |
 | Historical strike steps | Underlying, effective-from/to dates, listed-contract evidence | `backend/app/market/data/strike_steps.json` |
 | Margin parameters | Underlying/date scenario shocks, SPAN/exposure inputs and source circular | `backend/app/risk/data/margin_params.json` |
-| Charge/fee schedule | Brokerage, STT/CTT, exchange fees, GST base components, stamp/SEBI/IPFT/DP rates and effective dates; owner/compliance verification | Cost profile JSON under `backend/app/costs/` |
+| Charge/fee schedule | Brokerage, STT/CTT, exchange fees, GST base components, stamp/SEBI/IPFT/DP rates and effective dates; owner/compliance verification | `backend/app/backtest/charge_profiles/upstox_2026_11_14.json` |
 | Indicator reference data | TradingView-exported expected values matching the indicator test fixture/timeframe | `backend/tests/golden/indicators_reference.csv` |
 | Upstox data credentials | Valid API credentials and permitted test/paper environment; do not commit or log secrets | Environment/secret store only |
 | Alert credentials | Optional Telegram and email provider credentials, if alerts are enabled | Environment/secret store only |
@@ -23,4 +23,7 @@ until the owner verifies the source and effective dates.
 
 Until verified, strict mode must fail for any used unverified exchange fact.
 Development overrides must be explicit and surface `data_verification=UNVERIFIED`
-in results. Options live execution remains disabled pending compliance sign-off.
+in results. Set `STRICT_REFERENCE_DATA=true` to make application startup reject
+the current unverified market calendar or charge profile; the default remains
+disabled for development. Options live execution remains disabled pending
+compliance sign-off.

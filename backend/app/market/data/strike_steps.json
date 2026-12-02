@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "source": "Owner: verify effective-dated strike intervals against listed Upstox contracts.",
+  "needs_verification": true,
+  "records": []
+}

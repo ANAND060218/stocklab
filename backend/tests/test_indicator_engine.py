@@ -1210,6 +1210,7 @@ class StrategyConditionTests(unittest.TestCase):
         engine = AlgoverseEngine({
             "instrument": "RELIANCE",
             "strategy_type": "intraday",
+            "transaction_costs": {"exchange": "NSE"},
             "trading_window": {"start_time": "09:15", "end_time": "15:14"},
             "risk_management": {"max_transactions_per_day": 1},
             "cases": [{

@@ -4,7 +4,9 @@
   "profile_name": "Upstox public brokerage charges",
   "source_url": "https://upstox.com/brokerage-charges/",
   "copied_date": "2026-11-14",
+  "needs_verification": true,
   "gst_rate_percent": 18.0,
+  "gst_base_components": ["brokerage", "exchange_transaction", "ipft", "demat"],
   "sebi_per_crore": 10.0,
   "ipft_per_crore": 0.01,
   "instruments": {

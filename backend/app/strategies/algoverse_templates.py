@@ -149,11 +149,17 @@ def _template(
     alternate_configuration: str | None = None,
 ) -> dict[str, Any]:
     return {
+        "schema_version": 2,
         "id": template_id,
         "name": name,
         "folder": f"Predefined / {category.title()}",
         "description": purpose,
+        "instrument": "NIFTY 50",
         "strategy_type": "intraday",
+        "timeframe": "5m",
+        "capital": 100000.0,
+        "pricing_mode": "historical",
+        "transaction_costs": {"exchange": "NSE"},
         "trading_window": {"start_time": "09:30", "end_time": "14:30"},
         "risk_management": {
             "max_transactions_per_day": 1,
@@ -492,6 +498,311 @@ PREDEFINED_ALGOVERSE_TEMPLATES = [
 ]
 
 
+
+LEGACY_API_TEMPLATES = [
+    {
+        "id": "flagship_pine_ema_supertrend",
+        "name": "⭐ Flagship Pine Script: EMA 9/21 + Supertrend + RSI + VWAP (CE/PE)",
+        "folder": "Pine Script 1:1 Port",
+        "description": "Exact 1-to-1 Algoverse reproduction of Pine Script Flagship: Case 1 buys ATM CE on EMA 9/21 cross + Supertrend Bullish + RSI > 50 + Close > VWAP. Case 2 buys ATM PE on EMA 9/21 cross down + Supertrend Bearish + RSI < 50 + Close < VWAP. With Trailing SL & Move to Cost.",
+        "instrument": "NIFTY 50",
+        "strategy_type": "intraday",
+        "timeframe": "5m",
+        "days": 30,
+        "from_date": "2026-10-01",
+        "to_date": "2026-11-05",
+        "capital": 100000.0,
+        "features": {
+            "trailing_stop_loss": True,
+            "trail_when_pct": 10.0,
+            "trail_by_pct": 5.0,
+            "re_entry": True,
+            "max_re_entries": 2,
+            "re_entry_trigger": "on_sl",
+            "re_execute": False,
+            "move_sl_to_cost": True,
+            "move_to_cost_trigger_pct": 15.0
+        },
+        "trading_window": {
+            "start_time": "09:30",
+            "end_time": "15:00"
+        },
+        "risk_management": {
+            "max_transactions_per_day": 3,
+            "transaction_sl_pct": 20.0,
+            "transaction_tp_pct": 50.0,
+            "daily_max_profit": 25000,
+            "daily_max_loss": -15000
+        },
+        "cases": [
+            {
+                "case_id": 1,
+                "name": "Case 1: Bullish CE Entry (EMA 9/21 Cross + Supertrend + RSI + VWAP)",
+                "entry_when": [
+                    {"lhs": "EMA 9", "op": "Crosses Above", "rhs_type": "indicator", "rhs_indicator": "EMA 21", "join": "AND"},
+                    {"lhs": "Current Candle Close", "op": ">", "rhs_type": "indicator", "rhs_indicator": "Supertrend (10, 3)", "join": "AND"},
+                    {"lhs": "RSI (14)", "op": ">", "rhs_type": "value", "rhs_value": 50, "join": "AND"},
+                    {"lhs": "Current Candle Close", "op": ">", "rhs_type": "indicator", "rhs_indicator": "VWAP", "join": "AND"},
+                    {"lhs": "Time", "op": ">=", "rhs_type": "value", "rhs_value": "09:30"}
+                ],
+                "exit_when": [
+                    {"lhs": "Current Candle Close", "op": "Crosses Below", "rhs_type": "indicator", "rhs_indicator": "Supertrend (10, 3)", "join": "OR"},
+                    {"lhs": "Time", "op": ">=", "rhs_type": "value", "rhs_value": "15:00"}
+                ],
+                "legs": [
+                    {
+                        "leg_id": 1,
+                        "segment": "Option",
+                        "action": "Buy",
+                        "option_type": "CE",
+                        "strike_selection": "ATM",
+                        "expiry": "NEAREST_EXPIRY",
+                        "lots": 1,
+                        "stop_loss_pct": 20.0,
+                        "take_profit_pct": 50.0
+                    }
+                ]
+            },
+            {
+                "case_id": 2,
+                "name": "Case 2: Bearish PE Entry (EMA 9/21 Cross + Supertrend + RSI + VWAP)",
+                "entry_when": [
+                    {"lhs": "EMA 9", "op": "Crosses Below", "rhs_type": "indicator", "rhs_indicator": "EMA 21", "join": "AND"},
+                    {"lhs": "Current Candle Close", "op": "<", "rhs_type": "indicator", "rhs_indicator": "Supertrend (10, 3)", "join": "AND"},
+                    {"lhs": "RSI (14)", "op": "<", "rhs_type": "value", "rhs_value": 50, "join": "AND"},
+                    {"lhs": "Current Candle Close", "op": "<", "rhs_type": "indicator", "rhs_indicator": "VWAP", "join": "AND"},
+                    {"lhs": "Time", "op": ">=", "rhs_type": "value", "rhs_value": "09:30"}
+                ],
+                "exit_when": [
+                    {"lhs": "Current Candle Close", "op": "Crosses Above", "rhs_type": "indicator", "rhs_indicator": "Supertrend (10, 3)", "join": "OR"},
+                    {"lhs": "Time", "op": ">=", "rhs_type": "value", "rhs_value": "15:00"}
+                ],
+                "legs": [
+                    {
+                        "leg_id": 1,
+                        "segment": "Option",
+                        "action": "Buy",
+                        "option_type": "PE",
+                        "strike_selection": "ATM",
+                        "expiry": "NEAREST_EXPIRY",
+                        "lots": 1,
+                        "stop_loss_pct": 20.0,
+                        "take_profit_pct": 50.0
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "id": "iron_condor",
+        "name": "Iron Condor (4-Leg Delta Neutral, Nearest Expiry)",
+        "folder": "Options Delta-Neutral",
+        "description": "Sells ATM Call and Put options and buys OTM wings for defined-risk steady premium decay.",
+        "instrument": "NIFTY 50",
+        "timeframe": "5m",
+        "days": 30,
+        "from_date": "2026-10-01",
+        "to_date": "2026-11-05",
+        "capital": 150000.0,
+        "features": {
+            "trailing_stop_loss": True,
+            "re_entry": True,
+            "re_execute": False,
+            "move_sl_to_cost": True
+        },
+        "trading_window": {
+            "start_time": "09:20",
+            "end_time": "15:14"
+        },
+        "risk_management": {
+            "max_transactions_per_day": 1,
+            "transaction_sl_pct": 25.0,
+            "transaction_tp_pct": 50.0
+        },
+        "cases": [
+            {
+                "case_id": 1,
+                "name": "Market Open Condor Entry",
+                "entry_when": [
+                    {"indicator": "Time", "operator": ">=", "value": "09:20"}
+                ],
+                "exit_when": [
+                    {"indicator": "Time", "operator": ">=", "value": "15:14"}
+                ],
+                "legs": [
+                    {"leg_id": 1, "action": "Buy", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "OTM 2", "option_type": "CE", "lots": 1},
+                    {"leg_id": 2, "action": "Sell", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "ATM", "option_type": "CE", "lots": 1},
+                    {"leg_id": 3, "action": "Sell", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "ATM", "option_type": "PE", "lots": 1},
+                    {"leg_id": 4, "action": "Buy", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "OTM 2", "option_type": "PE", "lots": 1}
+                ]
+            }
+        ]
+    },
+    {
+        "id": "short_straddle",
+        "name": "Short Straddle with 25% SL & Move to Cost",
+        "folder": "Options Theta Decay",
+        "description": "Sells both ATM Call and ATM Put at 09:20 with 25% stop-loss per leg and move-to-cost protection.",
+        "instrument": "NIFTY 50",
+        "timeframe": "5m",
+        "days": 30,
+        "from_date": "2026-10-01",
+        "to_date": "2026-11-05",
+        "capital": 100000.0,
+        "features": {
+            "trailing_stop_loss": True,
+            "re_entry": False,
+            "re_execute": False,
+            "move_sl_to_cost": True
+        },
+        "trading_window": {
+            "start_time": "09:20",
+            "end_time": "15:14"
+        },
+        "risk_management": {
+            "max_transactions_per_day": 1,
+            "transaction_sl_pct": 25.0,
+            "transaction_tp_pct": 60.0
+        },
+        "cases": [
+            {
+                "case_id": 1,
+                "name": "Straddle 09:20 Entry",
+                "entry_when": [
+                    {"indicator": "Time", "operator": ">=", "value": "09:20"}
+                ],
+                "exit_when": [
+                    {"indicator": "Time", "operator": ">=", "value": "15:14"}
+                ],
+                "legs": [
+                    {"leg_id": 1, "action": "Sell", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "ATM", "option_type": "CE", "lots": 1},
+                    {"leg_id": 2, "action": "Sell", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "ATM", "option_type": "PE", "lots": 1}
+                ]
+            }
+        ]
+    },
+    {
+        "id": "orb_15m_options",
+        "name": "15-Minute Opening Range Breakout (ORB Options)",
+        "folder": "Intraday Momentum",
+        "description": "Buys ATM Call on high breakout of first 15-minute candle or buys ATM Put on low breakdown.",
+        "instrument": "NIFTY 50",
+        "timeframe": "5m",
+        "days": 30,
+        "from_date": "2026-10-01",
+        "to_date": "2026-11-05",
+        "capital": 100000.0,
+        "features": {
+            "trailing_stop_loss": True,
+            "re_entry": True,
+            "re_execute": False,
+            "move_sl_to_cost": True
+        },
+        "trading_window": {
+            "start_time": "09:30",
+            "end_time": "15:14"
+        },
+        "risk_management": {
+            "max_transactions_per_day": 2,
+            "transaction_sl_pct": 20.0,
+            "transaction_tp_pct": 50.0
+        },
+        "cases": [
+            {
+                "case_id": 1,
+                "name": "ORB Long Breakout",
+                "entry_when": [
+                    {"indicator": "Time", "operator": ">=", "value": "09:30"},
+                    {"indicator": "RSI", "operator": ">", "value": 52}
+                ],
+                "exit_when": [
+                    {"indicator": "Time", "operator": ">=", "value": "15:14"}
+                ],
+                "legs": [
+                    {"leg_id": 1, "action": "Buy", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "ATM", "option_type": "CE", "lots": 1}
+                ]
+            }
+        ]
+    },
+    {
+        "id": "dual_case_crossover",
+        "name": "Multi-Case Trend Follower (EMA 9/20 + Supertrend)",
+        "folder": "Options Multi-Case Momentum",
+        "description": "Case 1 buys ATM Call when Close crosses above EMA 20 and Supertrend is Bullish. Case 2 buys ATM Put when Close crosses below EMA 20 and Supertrend is Bearish.",
+        "instrument": "NIFTY 50",
+        "strategy_type": "intraday",
+        "timeframe": "5m",
+        "days": 30,
+        "from_date": "2026-10-01",
+        "to_date": "2026-11-05",
+        "capital": 100000.0,
+        "features": {
+            "trailing_stop_loss": True,
+            "re_entry": True,
+            "re_execute": False,
+            "move_sl_to_cost": True
+        },
+        "trading_window": {
+            "start_time": "09:20",
+            "end_time": "15:14"
+        },
+        "risk_management": {
+            "max_transactions_per_day": 2,
+            "transaction_sl_pct": 20.0,
+            "transaction_tp_pct": 50.0
+        },
+        "cases": [
+            {
+                "case_id": 1,
+                "name": "Case 1: Bullish Breakout (Buy CE)",
+                "entry_when": [
+                    {"lhs": "Current Candle Close", "op": "Crosses Above", "rhs_type": "indicator", "rhs_indicator": "EMA 20", "join": "AND"},
+                    {"lhs": "RSI (14)", "op": ">", "rhs_type": "value", "rhs_value": 50, "join": "AND"},
+                    {"lhs": "Time", "op": ">=", "rhs_type": "value", "rhs_value": "09:20"}
+                ],
+                "exit_when": [
+                    {"lhs": "Current Candle Close", "op": "Crosses Below", "rhs_type": "indicator", "rhs_indicator": "EMA 9", "join": "OR"},
+                    {"lhs": "Time", "op": ">=", "rhs_type": "value", "rhs_value": "15:14"}
+                ],
+                "legs": [
+                    {"leg_id": 1, "action": "Buy", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "ATM", "option_type": "CE", "lots": 1, "stop_loss_pct": 20.0, "take_profit_pct": 50.0}
+                ]
+            },
+            {
+                "case_id": 2,
+                "name": "Case 2: Bearish Breakdown (Buy PE)",
+                "entry_when": [
+                    {"lhs": "Current Candle Close", "op": "Crosses Below", "rhs_type": "indicator", "rhs_indicator": "EMA 20", "join": "AND"},
+                    {"lhs": "RSI (14)", "op": "<", "rhs_type": "value", "rhs_value": 50, "join": "AND"},
+                    {"lhs": "Time", "op": ">=", "rhs_type": "value", "rhs_value": "09:20"}
+                ],
+                "exit_when": [
+                    {"lhs": "Current Candle Close", "op": "Crosses Above", "rhs_type": "indicator", "rhs_indicator": "EMA 9", "join": "OR"},
+                    {"lhs": "Time", "op": ">=", "rhs_type": "value", "rhs_value": "15:14"}
+                ],
+                "legs": [
+                    {"leg_id": 1, "action": "Buy", "segment": "Option", "expiry": "NEAREST_EXPIRY", "strike_selection": "ATM", "option_type": "PE", "lots": 1, "stop_loss_pct": 20.0, "take_profit_pct": 50.0}
+                ]
+            }
+        ]
+    }
+]
+
 def get_predefined_algoverse_templates() -> list[dict[str, Any]]:
     """Return isolated template objects so callers cannot mutate the registry."""
     return deepcopy(PREDEFINED_ALGOVERSE_TEMPLATES)
+
+
+def get_all_algoverse_templates() -> list[dict[str, Any]]:
+    """Return registry and legacy API templates from one template source."""
+    predefined = get_predefined_algoverse_templates()
+    legacy = deepcopy(LEGACY_API_TEMPLATES)
+    for template in legacy:
+        template.setdefault("schema_version", 2)
+        template.setdefault("instrument", "NIFTY 50")
+        template.setdefault("strategy_type", "intraday")
+        template.setdefault("timeframe", "5m")
+        template.setdefault("capital", 100000.0)
+        template.setdefault("pricing_mode", "historical")
+        template.setdefault("transaction_costs", {"exchange": "NSE"})
+    return legacy + predefined

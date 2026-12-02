@@ -1,28 +1,16 @@
-"""
-Upstox & Indian Regulatory Statutory Brokerage and Charges Calculator.
-
-Implements exact statutory fee structures, effective date transitions, and
-brokerage calculations for Equity Delivery, Intraday, Futures, and Options.
-
-Effective Dates:
-- Exchange fees:
-    <= 28 Feb 2026 vs >= 1 March 2026
-- STT / CTT:
-    <= 31 March 2026 vs >= 1 April 2026
-"""
+"""Compatibility adapter to the canonical dated charge engine."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
-from datetime import date, datetime, timezone
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
-IST = ZoneInfo("Asia/Kolkata")
-
-# Cutoff dates
-EXCHANGE_FEE_HIKE_DATE = date(2026, 3, 1)
-STT_FEE_HIKE_DATE = date(2026, 4, 1)
+from backend.app.costs.charges import (
+    calculate_published_charges,
+    combine_cost_bases,
+    parse_trade_date,
+)
 
 
 @dataclass
@@ -39,24 +27,89 @@ class StatutoryChargesBreakdown:
     turnover: float
     effective_stt_schedule: str
     effective_exchange_schedule: str
+    cost_basis: str = "UNVERIFIED"
+    data_verification: str = "UNVERIFIED"
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
-def _to_date(dt: date | datetime | str | None) -> date:
-    if dt is None:
-        return datetime.now(IST).date()
-    if isinstance(dt, datetime):
-        return dt.astimezone(IST).date() if dt.tzinfo else dt.date()
-    if isinstance(dt, date):
-        return dt
-    try:
-        # ISO string parsing
-        parsed = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-        return parsed.astimezone(IST).date() if parsed.tzinfo else parsed.date()
-    except Exception:
-        return datetime.now(IST).date()
+def _instrument_segment(
+    product: str,
+    instrument_type: str,
+) -> tuple[str, str]:
+    normalized_instrument = instrument_type.lower().split(".")[-1]
+    normalized_product = product.upper().split(".")[-1]
+    if normalized_product in {"OPTIONS", "OPTION"} or normalized_instrument in {
+        "option", "options", "opt", "ce", "pe",
+    }:
+        return "Option", "intraday"
+    if normalized_product in {"FUTURES", "FUTURE"} or normalized_instrument in {
+        "future", "futures", "fut",
+    }:
+        return "Futures", "intraday"
+    if normalized_instrument in {"equity", "stock", "equity_delivery"}:
+        is_delivery = normalized_product in {"D", "DELIVERY", "CNC", "MTF"}
+        return "Equity", "delivery" if is_delivery else "intraday"
+    raise ValueError(f"Unsupported instrument_type {instrument_type!r}.")
+
+
+def _breakdown(
+    turnover: float,
+    *,
+    side: str,
+    quantity: float,
+    price: float,
+    product: str,
+    instrument_type: str,
+    exchange: str,
+    timestamp: date | datetime | str | None,
+    order_count: int,
+    is_options_exercise: bool,
+    is_delivery_sell: bool,
+) -> StatutoryChargesBreakdown:
+    if timestamp is None:
+        raise ValueError("A fill timestamp/date is required for charge calculation.")
+    if quantity < 0 or price < 0:
+        raise ValueError("quantity and price must be non-negative.")
+    segment, strategy_type = _instrument_segment(product, instrument_type)
+    trade_date = parse_trade_date(timestamp)
+    charges = calculate_published_charges(
+        turnover,
+        side=side,
+        trade_date=trade_date,
+        segment=segment,
+        strategy_type=strategy_type,
+        exchange=exchange,
+        order_count=order_count,
+        include_demat_charge=is_delivery_sell,
+        is_options_exercise=is_options_exercise,
+    )
+    if charges["total"] is None:
+        raise ValueError("Charge total is unavailable because the configured profile is incomplete.")
+    stt_schedule = (
+        "Post-April-2026"
+        if trade_date >= date(2026, 4, 1)
+        else "Pre-April-2026"
+    )
+    return StatutoryChargesBreakdown(
+        brokerage=round(charges["brokerage"], 4),
+        stt=round(charges["stt"], 4),
+        exchange_charges=round(charges["exchange_transaction"], 4),
+        gst=round(charges["gst"], 4),
+        stamp_duty=round(charges["stamp_duty"], 4),
+        sebi_charges=round(charges["sebi"], 4),
+        ipft_charges=round(charges["ipft"], 4),
+        dp_charges=round(charges["demat"], 4),
+        total_charges=round(charges["total"], 2),
+        turnover=round(turnover, 4),
+        effective_stt_schedule=stt_schedule,
+        effective_exchange_schedule=charges["effective_exchange_schedule"],
+        cost_basis=charges["cost_basis"],
+        data_verification=charges["data_verification"],
+        warnings=list(charges["warnings"]),
+    )
 
 
 def calculate_execution_charges(
@@ -64,194 +117,31 @@ def calculate_execution_charges(
     side: Literal["BUY", "SELL"] | str,
     quantity: float,
     price: float,
-    product: Literal["I", "D", "CO", "MTF", "INTRADAY", "DELIVERY", "FUTURES", "OPTIONS"] | str = "OPTIONS",
+    product: Literal[
+        "I", "D", "CO", "MTF", "INTRADAY", "DELIVERY", "FUTURES", "OPTIONS"
+    ] | str = "OPTIONS",
     instrument_type: Literal["equity", "futures", "options", "index"] | str = "options",
     exchange: Literal["NSE", "BSE", "MCX"] | str = "NSE",
     timestamp: date | datetime | str | None = None,
     is_options_exercise: bool = False,
     is_delivery_sell: bool = False,
+    order_count: int = 1,
 ) -> StatutoryChargesBreakdown:
-    """
-    Calculate Upstox statutory and broker charges for a single order fill.
-    
-    Parameters:
-    - side: 'BUY' or 'SELL'
-    - quantity: number of shares / contracts
-    - price: execution price (premium for options, share price for equity/futures)
-    - product: order product type ('I', 'D', 'INTRADAY', 'DELIVERY', 'OPTIONS', etc.)
-    - instrument_type: 'equity', 'futures', 'options'
-    - exchange: 'NSE' or 'BSE'
-    - timestamp: fill timestamp used for date-effective regulatory rates
-    """
-    side_upper = (side.value if hasattr(side, "value") else str(side)).upper()
-    if "." in side_upper:
-        side_upper = side_upper.split(".")[-1]
-    prod_upper = (product.value if hasattr(product, "value") else str(product)).upper()
-    if "." in prod_upper:
-        prod_upper = prod_upper.split(".")[-1]
-    inst_lower = (instrument_type.value if hasattr(instrument_type, "value") else str(instrument_type)).lower()
-    if "." in inst_lower:
-        inst_lower = inst_lower.split(".")[-1]
-    exch_upper = (exchange.value if hasattr(exchange, "value") else str(exchange)).upper()
-    if "." in exch_upper:
-        exch_upper = exch_upper.split(".")[-1]
-    trade_date = _to_date(timestamp)
-
-    qty = max(0.0, float(quantity))
-    prc = max(0.0, float(price))
-    turnover = qty * prc
-
-    # Classify segment
-    is_options = inst_lower in {"options", "option", "ce", "pe"} or prod_upper == "OPTIONS"
-    is_futures = inst_lower in {"futures", "future", "fut"} or prod_upper == "FUTURES"
-    is_delivery = (
-        not is_options
-        and not is_futures
-        and (prod_upper in {"D", "DELIVERY", "CNC"} or inst_lower == "equity_delivery")
-    )
-    is_intraday = not is_options and not is_futures and not is_delivery
-
-    # 1. Brokerage
-    # - Equity Delivery: Flat ₹20 per executed order
-    # - Equity Intraday: ₹20 or 0.1% whichever is lower
-    # - Equity Futures: ₹20 or 0.05% whichever is lower
-    # - Equity Options: Flat ₹20 per executed order
-    brokerage = 0.0
-    if turnover > 0:
-        if is_delivery:
-            brokerage = 20.0
-        elif is_intraday:
-            brokerage = min(20.0, 0.001 * turnover)
-        elif is_futures:
-            brokerage = min(20.0, 0.0005 * turnover)
-        elif is_options:
-            brokerage = 20.0
-
-    # 2. STT / CTT
-    # Schedule cutoff: 1st April 2026
-    after_april_2026 = trade_date >= STT_FEE_HIKE_DATE
-    stt_schedule_name = "from_01_apr_2026" if after_april_2026 else "oct_2024_to_mar_2026"
-    stt = 0.0
-
-    if turnover > 0:
-        if is_delivery:
-            # 0.1% on buy & sell
-            stt = 0.001 * turnover
-        elif is_intraday:
-            # 0.025% on sell side
-            if side_upper == "SELL":
-                stt = 0.00025 * turnover
-        elif is_futures:
-            # <= 31 Mar 2026: 0.02% on sell-side
-            # >= 1 Apr 2026: 0.05% on sell-side
-            if side_upper == "SELL":
-                rate = 0.0005 if after_april_2026 else 0.0002
-                stt = rate * turnover
-        elif is_options:
-            # <= 31 Mar 2026: 0.1% on sell side (on premium)
-            # >= 1 Apr 2026: 0.15% on sell side (on premium)
-            # 0.15% on sales of option that is exercised
-            if is_options_exercise:
-                stt = 0.0015 * turnover
-            elif side_upper == "SELL":
-                rate = 0.0015 if after_april_2026 else 0.001
-                stt = rate * turnover
-
-    # 3. Exchange Fees (Transaction Charges)
-    # Schedule cutoff: 1st March 2026
-    after_march_2026 = trade_date >= EXCHANGE_FEE_HIKE_DATE
-    exch_schedule_name = "from_01_mar_2026" if after_march_2026 else "oct_2024_to_feb_2026"
-    exchange_charges = 0.0
-
-    if turnover > 0:
-        if is_delivery or is_intraday:
-            # <= 28 Feb 2026: NSE: 0.00297%; BSE: 0.00297%
-            # >= 1 Mar 2026: NSE: 0.00307%
-            rate = 0.0000307 if after_march_2026 else 0.0000297
-            exchange_charges = rate * turnover
-        elif is_futures:
-            # <= 28 Feb 2026: NSE: 0.00173%; BSE: Nil
-            # >= 1 Mar 2026: NSE: 0.00183%; BSE: Nil
-            if exch_upper == "NSE":
-                rate = 0.0000183 if after_march_2026 else 0.0000173
-                exchange_charges = rate * turnover
-            else:
-                exchange_charges = 0.0
-        elif is_options:
-            # <= 28 Feb 2026: NSE: 0.03503% (on premium); BSE: 0.0325% (on premium)
-            # >= 1 Mar 2026: NSE: 0.03553% (on premium); BSE: 0.0325% (on premium)
-            if exch_upper == "BSE":
-                exchange_charges = 0.000325 * turnover
-            else:
-                rate = 0.0003553 if after_march_2026 else 0.0003503
-                exchange_charges = rate * turnover
-
-    # 4. Stamp Duty (Buy side only)
-    # - Equity Delivery: 0.015% or ₹1500 / crore
-    # - Equity Intraday: 0.003% or ₹300 / crore
-    # - Equity Futures: 0.002% or ₹200 / crore
-    # - Equity Options: 0.003% or ₹300 / crore (on premium)
-    stamp_duty = 0.0
-    if side_upper == "BUY" and turnover > 0:
-        if is_delivery:
-            stamp_duty = 0.00015 * turnover
-        elif is_intraday:
-            stamp_duty = 0.00003 * turnover
-        elif is_futures:
-            stamp_duty = 0.00002 * turnover
-        elif is_options:
-            stamp_duty = 0.00003 * turnover
-
-    # 5. IPFT Charges
-    # Combined with transaction charges: ₹0.01 per crore on traded value (+ GST)
-    # 1 crore = 10,000,000 => ₹0.01 / 10,000,000 = 1e-9 * turnover
-    ipft_charges = 0.0
-    if turnover > 0:
-        ipft_charges = (0.01 / 10_000_000.0) * turnover
-
-    # 6. SEBI Charges
-    # ₹10 / crore on traded value (on premium for options)
-    # ₹10 / 10,000,000 = 1e-6 * turnover
-    sebi_charges = 0.0
-    if turnover > 0:
-        sebi_charges = (10.0 / 10_000_000.0) * turnover
-
-    # 7. Demat (DP) Charges
-    # Delivery sell only: ₹20 per scrip per day
-    dp_charges = 0.0
-    if is_delivery and side_upper == "SELL" and is_delivery_sell:
-        dp_charges = 20.0
-
-    # 8. GST
-    # 18% on (brokerage + transaction charges + demat charges + IPFT charges)
-    gst_taxable = brokerage + exchange_charges + ipft_charges + dp_charges
-    gst = 0.18 * gst_taxable
-
-    # Total statutory charges
-    total_charges = (
-        brokerage
-        + stt
-        + exchange_charges
-        + gst
-        + stamp_duty
-        + sebi_charges
-        + ipft_charges
-        + dp_charges
-    )
-
-    return StatutoryChargesBreakdown(
-        brokerage=round(brokerage, 4),
-        stt=round(stt, 4),
-        exchange_charges=round(exchange_charges, 4),
-        gst=round(gst, 4),
-        stamp_duty=round(stamp_duty, 4),
-        sebi_charges=round(sebi_charges, 4),
-        ipft_charges=round(ipft_charges, 4),
-        dp_charges=round(dp_charges, 4),
-        total_charges=round(total_charges, 4),
-        turnover=round(turnover, 4),
-        effective_stt_schedule=stt_schedule_name,
-        effective_exchange_schedule=exch_schedule_name,
+    """Calculate statutory charges for a dated fill through the shared profile."""
+    quantity_value = float(quantity)
+    price_value = float(price)
+    return _breakdown(
+        quantity_value * price_value,
+        side=side.upper(),
+        quantity=quantity_value,
+        price=price_value,
+        product=str(product),
+        instrument_type=str(instrument_type),
+        exchange=str(exchange),
+        timestamp=timestamp,
+        order_count=order_count,
+        is_options_exercise=is_options_exercise,
+        is_delivery_sell=is_delivery_sell,
     )
 
 
@@ -267,22 +157,32 @@ def calculate_roundtrip_charges(
     entry_time: date | datetime | str | None = None,
     exit_time: date | datetime | str | None = None,
     timestamp: date | datetime | str | None = None,
+    is_delivery_sell: bool = False,
 ) -> StatutoryChargesBreakdown:
-    """Calculate combined entry and exit charges for a completed trade."""
-    actual_entry_time = entry_time or timestamp
-    actual_exit_time = exit_time or actual_entry_time
-    exit_side = "SELL" if str(entry_side).upper() == "BUY" else "BUY"
-    
-    entry_breakdown = calculate_execution_charges(
-        side=entry_side,
+    """Calculate entry and exit charges using each fill's own effective date."""
+    actual_entry_time = entry_time if entry_time is not None else timestamp
+    actual_exit_time = exit_time if exit_time is not None else actual_entry_time
+    if actual_entry_time is None or actual_exit_time is None:
+        raise ValueError("Entry and exit fill dates are required for round-trip charges.")
+    normalized_entry = entry_side.upper()
+    if normalized_entry in {"LONG", "BUY"}:
+        normalized_entry = "BUY"
+    elif normalized_entry in {"SHORT", "SELL"}:
+        normalized_entry = "SELL"
+    else:
+        raise ValueError("entry_side must be BUY/LONG or SELL/SHORT.")
+    exit_side = "SELL" if normalized_entry == "BUY" else "BUY"
+    entry = calculate_execution_charges(
+        side=normalized_entry,
         quantity=quantity,
         price=entry_price,
         product=product,
         instrument_type=instrument_type,
         exchange=exchange,
         timestamp=actual_entry_time,
+        is_delivery_sell=is_delivery_sell,
     )
-    exit_breakdown = calculate_execution_charges(
+    exit_ = calculate_execution_charges(
         side=exit_side,
         quantity=quantity,
         price=exit_price,
@@ -290,30 +190,32 @@ def calculate_roundtrip_charges(
         instrument_type=instrument_type,
         exchange=exchange,
         timestamp=actual_exit_time,
+        is_delivery_sell=is_delivery_sell,
     )
-
-    total_brokerage = entry_breakdown.brokerage + exit_breakdown.brokerage
-    total_stt = entry_breakdown.stt + exit_breakdown.stt
-    total_exchange = entry_breakdown.exchange_charges + exit_breakdown.exchange_charges
-    total_gst = entry_breakdown.gst + exit_breakdown.gst
-    total_stamp = entry_breakdown.stamp_duty + exit_breakdown.stamp_duty
-    total_sebi = entry_breakdown.sebi_charges + exit_breakdown.sebi_charges
-    total_ipft = entry_breakdown.ipft_charges + exit_breakdown.ipft_charges
-    total_dp = entry_breakdown.dp_charges + exit_breakdown.dp_charges
-    total_charges = entry_breakdown.total_charges + exit_breakdown.total_charges
-    total_turnover = entry_breakdown.turnover + exit_breakdown.turnover
-
+    entry_date = parse_trade_date(actual_entry_time)
+    exit_date = parse_trade_date(actual_exit_time)
     return StatutoryChargesBreakdown(
-        brokerage=round(total_brokerage, 4),
-        stt=round(total_stt, 4),
-        exchange_charges=round(total_exchange, 4),
-        gst=round(total_gst, 4),
-        stamp_duty=round(total_stamp, 4),
-        sebi_charges=round(total_sebi, 4),
-        ipft_charges=round(total_ipft, 4),
-        dp_charges=round(total_dp, 4),
-        total_charges=round(total_charges, 4),
-        turnover=round(total_turnover, 4),
-        effective_stt_schedule=f"{entry_breakdown.effective_stt_schedule}->{exit_breakdown.effective_stt_schedule}",
-        effective_exchange_schedule=f"{entry_breakdown.effective_exchange_schedule}->{exit_breakdown.effective_exchange_schedule}",
+        brokerage=round(entry.brokerage + exit_.brokerage, 4),
+        stt=round(entry.stt + exit_.stt, 4),
+        exchange_charges=round(entry.exchange_charges + exit_.exchange_charges, 4),
+        gst=round(entry.gst + exit_.gst, 4),
+        stamp_duty=round(entry.stamp_duty + exit_.stamp_duty, 4),
+        sebi_charges=round(entry.sebi_charges + exit_.sebi_charges, 4),
+        ipft_charges=round(entry.ipft_charges + exit_.ipft_charges, 4),
+        dp_charges=round(entry.dp_charges + exit_.dp_charges, 4),
+        total_charges=round(entry.total_charges + exit_.total_charges, 2),
+        turnover=round(entry.turnover + exit_.turnover, 4),
+        effective_stt_schedule=(
+            f"{entry.effective_stt_schedule}->{exit_.effective_stt_schedule}"
+        ),
+        effective_exchange_schedule=(
+            f"{entry.effective_exchange_schedule}->{exit_.effective_exchange_schedule}"
+        ),
+        cost_basis=combine_cost_bases([entry.cost_basis, exit_.cost_basis]),
+        data_verification=(
+            "VERIFIED"
+            if entry.data_verification == exit_.data_verification == "VERIFIED"
+            else "UNVERIFIED"
+        ),
+        warnings=list(dict.fromkeys(entry.warnings + exit_.warnings)),
     )

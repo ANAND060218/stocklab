@@ -187,6 +187,7 @@ def test_explicit_case_priority_execution():
         "strategy_type": "intraday",
         "capital": 100000,
         "slippage": 0,
+        "transaction_costs": {"exchange": "NSE"},
         "trading_window": {"start_time": "09:15", "end_time": "15:14"},
         "risk_management": {"max_transactions_per_day": 10},
         "cases": [
@@ -246,6 +247,7 @@ def test_equity_and_option_leg_handling_without_option_type_crash():
         "strategy_type": "intraday",
         "capital": 100000,
         "slippage": 0,
+        "transaction_costs": {"exchange": "NSE"},
         "trading_window": {"start_time": "09:15", "end_time": "15:14"},
         "cases": [{
             "case_id": 1,
@@ -272,6 +274,7 @@ def test_percentage_stop_loss_and_take_profit():
         "strategy_type": "intraday",
         "capital": 100000,
         "slippage": 0,
+        "transaction_costs": {"exchange": "NSE"},
         "trading_window": {"start_time": "09:15", "end_time": "15:14"},
         "cases": [{
             "case_id": 1,

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "exchange": "BSE",
+  "year": 2026,
+  "source": "Owner: verify against the official BSE exchange holiday and special-session circular.",
+  "needs_verification": true,
+  "weekend_days": [5, 6],
+  "regular_session": {
+    "open": "09:15",
+    "close": "15:30",
+    "source": "Owner: verify BSE regular session hours against the official exchange schedule.",
+    "needs_verification": true
+  },
+  "holidays": [],
+  "special_sessions": []
+}

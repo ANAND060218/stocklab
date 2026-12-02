@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "source": "Owner: verify effective-dated lot sizes against Upstox instrument masters and exchange circulars.",
+  "needs_verification": true,
+  "records": []
+}

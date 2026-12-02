@@ -122,7 +122,10 @@ class OptimizationRobustnessTests(unittest.TestCase):
         slippage = build_slippage_probes(strategy)
         self.assertEqual(
             [probe["strategy_config"]["slippage"] for probe in slippage],
-            [0.15, 0.2],
+            [
+                {"mode": "fixed_points", "value": 0.15},
+                {"mode": "fixed_points", "value": 0.2},
+            ],
         )
         self.assertEqual(
             build_timeframe_probe(strategy, "15m")["strategy_config"]["timeframe"],

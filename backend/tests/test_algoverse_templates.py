@@ -8,6 +8,7 @@ from backend.app.api.backtest import get_strategy_templates, run_algoverse_strat
 from backend.app.strategies.algoverse_templates import (
     get_predefined_algoverse_templates,
 )
+from backend.app.strategies.canonical_schema import validate_canonical_strategy
 
 
 class AlgoverseTemplateRegistryTests(unittest.TestCase):
@@ -112,6 +113,17 @@ class AlgoverseTemplateRegistryTests(unittest.TestCase):
             {template["id"] for template in get_predefined_algoverse_templates()}
             .issubset(api_ids)
         )
+
+    def test_all_api_templates_are_v2_and_execution_ready(self):
+        for template in get_strategy_templates():
+            with self.subTest(template=template["id"]):
+                result = validate_canonical_strategy(template)
+                self.assertTrue(result["execution_ready"], result["issues"])
+                self.assertEqual(
+                    result["normalized_config"]["schema_version"],
+                    2,
+                )
+                self.assertEqual(result["issues"], [])
 
     def test_backtest_rejects_risk_acknowledgement_templates_without_ack(self):
         template = next(

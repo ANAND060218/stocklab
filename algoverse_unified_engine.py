@@ -46,6 +46,12 @@ from backend.app.backtest.financial import (
     performance_metrics,
     published_charge_profile,
 )
+from backend.app.costs.charges import ChargeConfigurationError
+from backend.app.execution.slippage import (
+    SlippageModel,
+    apply_slippage,
+    slippage_cost as calculate_slippage_cost,
+)
 from backend.app.risk.charge_calculator import ChargeCalculator
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -61,6 +67,23 @@ _VOLUME_CONDITION_REFERENCES = (
     "rvol",
     "relative volume",
 )
+
+
+def _configured_charge_total(result: Dict[str, Any]) -> float:
+    total = result.get("total")
+    if total is None:
+        missing = result.get("unconfigured_components", [])
+        raise ChargeConfigurationError(
+            "Cannot calculate P&L with an unconfigured charge profile"
+            + (f": {', '.join(missing)}." if missing else ".")
+        )
+    try:
+        value = float(total)
+    except (TypeError, ValueError) as exc:
+        raise ChargeConfigurationError("Charge total must be numeric.") from exc
+    if not math.isfinite(value) or value < 0:
+        raise ChargeConfigurationError("Charge total must be finite and non-negative.")
+    return value
 
 
 def condition_uses_volume_data(condition: Dict[str, Any]) -> bool:
@@ -242,7 +265,16 @@ class AlgoverseEngine:
         self.trading_window = strategy_config.get("trading_window", {"start_time": "09:15", "end_time": "15:14"})
         self.risk_mgmt = strategy_config.get("risk_management", {})
         self.reentry_policy = strategy_config.get("reentry_policy") or {}
-        self.slippage = float(strategy_config.get("slippage", 0.05))
+        slippage_config = strategy_config.get("slippage", 0.05)
+        if isinstance(slippage_config, dict):
+            if slippage_config.get("mode", "fixed_points") != "fixed_points":
+                raise ValueError(
+                    "AlgoverseEngine currently supports fixed_points slippage only."
+                )
+            self.slippage_model = SlippageModel.model_validate(slippage_config)
+        else:
+            self.slippage_model = SlippageModel(value=float(slippage_config))
+        self.slippage = self.slippage_model.value
         self._indicator_value_columns: Dict[str, str] = {}
         self._indicator_alias_columns: Dict[str, str] = {}
         self.indicator_cache = indicator_cache
@@ -1296,13 +1328,29 @@ class AlgoverseEngine:
                     if active_position.get("sl_type") == "pts" and active_position.get("sl_pts") is not None:
                         if total_pos_pnl <= -(float(active_position["sl_pts"]) * total_pos_qty):
                             is_case_sl = True
-                    elif total_pos_pnl <= -(active_position["total_cost"] * active_position["sl_pct"] / 100.0):
+                    elif (
+                        active_position.get("sl_pct") is not None
+                        and total_pos_pnl
+                        <= -(
+                            active_position["total_cost"]
+                            * float(active_position["sl_pct"])
+                            / 100.0
+                        )
+                    ):
                         is_case_sl = True
 
                     if active_position.get("tp_type") == "pts" and active_position.get("tp_pts") is not None:
                         if total_pos_pnl >= (float(active_position["tp_pts"]) * total_pos_qty):
                             is_case_tp = True
-                    elif total_pos_pnl >= (active_position["total_cost"] * active_position["tp_pct"] / 100.0):
+                    elif (
+                        active_position.get("tp_pct") is not None
+                        and total_pos_pnl
+                        >= (
+                            active_position["total_cost"]
+                            * float(active_position["tp_pct"])
+                            / 100.0
+                        )
+                    ):
                         is_case_tp = True
 
                     if is_case_sl:
@@ -1345,10 +1393,10 @@ class AlgoverseEngine:
 
                         if leg.get("exit_reason") is None:
                             market_price = float(leg.get("current_premium", entry_prem))
-                            fill_price = (
-                                market_price - self.slippage
-                                if is_buy
-                                else market_price + self.slippage
+                            fill_price = apply_slippage(
+                                "SELL" if is_buy else "BUY",
+                                market_price,
+                                model=self.slippage_model,
                             )
                             leg["exit_market_price"] = round(market_price, 2)
                             leg["exit_market_price_provenance"] = "ACTUAL_HISTORICAL"
@@ -1366,39 +1414,56 @@ class AlgoverseEngine:
                             }
 
                         exit_market_price = float(leg.get("exit_market_price", leg.get("current_premium", entry_prem)))
-                        leg_gross = (exit_market_price - entry_prem) * direction * quantity
+                        entry_market_price = float(
+                            leg.get("entry_market_price", entry_prem)
+                        )
+                        entry_fill_price = float(
+                            leg.get("entry_fill_price", entry_prem)
+                        )
+                        exit_fill_price = float(
+                            leg.get("exit_fill_price", exit_market_price)
+                        )
+                        leg_gross = (
+                            exit_market_price - entry_market_price
+                        ) * direction * quantity
                         gross_profit += leg_gross
 
-                        leg_slip = round(self.slippage * quantity, 2)
+                        leg_slip = calculate_slippage_cost(
+                            entry_fill=entry_fill_price,
+                            exit_fill=exit_fill_price,
+                            market_entry=entry_market_price,
+                            market_exit=exit_market_price,
+                            quantity=quantity,
+                        )
                         slippage_cost += leg_slip
 
-                        entry_value = entry_prem * quantity
-                        exit_value = exit_market_price * quantity
-                        leg_trans_costs = 0.0
-                        try:
-                            entry_costs = calculate_published_charges(
-                                entry_value,
-                                side="BUY" if is_buy else "SELL",
-                                trade_date=entry_date,
-                                segment="Option",
-                                strategy_type=self.strategy_type,
-                                exchange="NSE",
-                            )
-                            exit_costs = calculate_published_charges(
-                                exit_value,
-                                side="SELL" if is_buy else "BUY",
-                                trade_date=cur_d,
-                                segment="Option",
-                                strategy_type=self.strategy_type,
-                                exchange="NSE",
-                            )
-                            leg_trans_costs = float(entry_costs.get("total", 0.0)) + float(exit_costs.get("total", 0.0))
-                            cost_bases.extend([str(entry_costs.get("cost_basis", "UNCONFIGURED")), str(exit_costs.get("cost_basis", "UNCONFIGURED"))])
-                            leg["entry_charges"] = round(float(entry_costs.get("total", 0.0)), 2)
-                            leg["exit_charges"] = round(float(exit_costs.get("total", 0.0)), 2)
-                        except Exception:
-                            leg_trans_costs = 0.0
-                            cost_bases.append("UNCONFIGURED")
+                        entry_value = entry_fill_price * quantity
+                        exit_value = exit_fill_price * quantity
+                        entry_costs = calculate_published_charges(
+                            entry_value,
+                            side="BUY" if is_buy else "SELL",
+                            trade_date=entry_date,
+                            segment="Option",
+                            strategy_type=self.strategy_type,
+                            exchange="NSE",
+                        )
+                        exit_costs = calculate_published_charges(
+                            exit_value,
+                            side="SELL" if is_buy else "BUY",
+                            trade_date=cur_d,
+                            segment="Option",
+                            strategy_type=self.strategy_type,
+                            exchange="NSE",
+                        )
+                        entry_charge = _configured_charge_total(entry_costs)
+                        exit_charge = _configured_charge_total(exit_costs)
+                        leg_trans_costs = entry_charge + exit_charge
+                        cost_bases.extend([
+                            str(entry_costs["cost_basis"]),
+                            str(exit_costs["cost_basis"]),
+                        ])
+                        leg["entry_charges"] = round(entry_charge, 2)
+                        leg["exit_charges"] = round(exit_charge, 2)
 
                         transaction_costs += leg_trans_costs
                         leg["transaction_costs"] = round(leg_trans_costs, 2)
@@ -1429,6 +1494,11 @@ class AlgoverseEngine:
                         "transaction_costs": round(transaction_costs, 2),
                         "slippage_cost": round(slippage_cost, 2),
                         "cost_basis": trade_cost_basis,
+                        "data_verification": (
+                            "UNVERIFIED"
+                            if trade_cost_basis in {"UNVERIFIED", "UNCONFIGURED"}
+                            else "VERIFIED"
+                        ),
                         "cumulative_profit": round(running_cum_profit, 2),
                         "legs": active_position["all_legs"],
                         "remaining_legs": active_position["remaining_legs"],
@@ -1514,6 +1584,17 @@ class AlgoverseEngine:
                             opt_type = str(leg_def.get("option_type") or "CE").upper()
                             act = str(leg_def.get("action") or "Buy").capitalize()
                             segment = leg_def.get("segment", "Option")
+                            entry_price_provenance = str(
+                                resolved.get(
+                                    "entry_price_provenance",
+                                    resolved.get("price_provenance", "CONFIGURED_MODEL"),
+                                )
+                            )
+                            entry_fill_price = apply_slippage(
+                                act.upper(),
+                                prem,
+                                model=self.slippage_model,
+                            )
                             leg_item = {
                                 "leg_id": len(pos_legs) + 1,
                                 "segment": segment,
@@ -1525,6 +1606,19 @@ class AlgoverseEngine:
                                 "lot_size": lot_size,
                                 "qty": qty,
                                 "entry_premium": prem,
+                                "entry_market_price": prem,
+                                "entry_market_price_provenance": entry_price_provenance,
+                                "entry_fill_price": round(entry_fill_price, 2),
+                                "entry_fill_price_provenance": "CONFIGURED_MODEL",
+                                "entry_fill": {
+                                    "timestamp": int(t.timestamp()),
+                                    "time": t.strftime("%d %b %Y %H:%M"),
+                                    "side": act.upper(),
+                                    "market_price": prem,
+                                    "market_price_provenance": entry_price_provenance,
+                                    "fill_price": round(entry_fill_price, 2),
+                                    "fill_price_provenance": "CONFIGURED_MODEL",
+                                },
                                 "current_premium": prem,
                                 "instrument_key": str(resolved.get("instrument_key") or opt_type),
                                 "trading_symbol": str(resolved.get("trading_symbol") or f"TEST-{opt_type}"),
@@ -1540,26 +1634,23 @@ class AlgoverseEngine:
                                 "pnl": 0.0,
                             }
                             pos_legs.append(leg_item)
-                            leg_cost = abs(prem * qty)
+                            leg_cost = abs(entry_fill_price * qty)
                             total_cost += leg_cost
                             if act.upper() == "BUY":
                                 turnover += leg_cost
 
                         capital_required = total_cost
                         if turnover > 0:
-                            try:
-                                pub = calculate_published_charges(
-                                    turnover,
-                                    side="BUY",
-                                    trade_date=cur_d,
-                                    segment="Option",
-                                    strategy_type="intraday",
-                                    exchange="NSE",
-                                )
-                                charges_total = float(pub.get("total", 0.0))
-                            except Exception:
-                                charges_total = 0.0
-                            capital_required = round(turnover + charges_total + (self.slippage * 10), 2)
+                            pub = calculate_published_charges(
+                                turnover,
+                                side="BUY",
+                                trade_date=cur_d,
+                                segment="Option",
+                                strategy_type="intraday",
+                                exchange="NSE",
+                            )
+                            charges_total = _configured_charge_total(pub)
+                            capital_required = round(turnover + charges_total, 2)
 
                         if capital_required > equity:
                             entry_rejections.append({
@@ -1596,10 +1687,18 @@ class AlgoverseEngine:
                             "capital_required": capital_required,
                             "margin_requirement": margin_req,
                             "sl_type": str(case.get("sl_type") or "pct").lower(),
-                            "sl_pct": float(case.get("stop_loss_pct") or self.risk_mgmt.get("transaction_sl_pct", 25.0)),
+                            "sl_pct": (
+                                float(case.get("stop_loss_pct"))
+                                if case.get("stop_loss_pct") is not None
+                                else self.risk_mgmt.get("transaction_sl_pct")
+                            ),
                             "sl_pts": float(case.get("stop_loss_pts") or 0.0) if case.get("stop_loss_pts") is not None else None,
                             "tp_type": str(case.get("tp_type") or "pct").lower(),
-                            "tp_pct": float(case.get("take_profit_pct") or self.risk_mgmt.get("transaction_tp_pct", 50.0)),
+                            "tp_pct": (
+                                float(case.get("take_profit_pct"))
+                                if case.get("take_profit_pct") is not None
+                                else self.risk_mgmt.get("transaction_tp_pct")
+                            ),
                             "tp_pts": float(case.get("take_profit_pts") or 0.0) if case.get("take_profit_pts") is not None else None,
                             "exit_when": case.get("exit_when", []),
                             "day_of_week": t.strftime("%A"),
@@ -1636,9 +1735,11 @@ class AlgoverseEngine:
                     leg["exit_market_price"] = round(current_price, 2)
                     leg["exit_market_price_provenance"] = "ACTUAL_HISTORICAL"
                     leg["exit_fill_price"] = round(
-                        current_price - self.slippage
-                        if is_buy
-                        else current_price + self.slippage,
+                        apply_slippage(
+                            "SELL" if is_buy else "BUY",
+                            current_price,
+                            model=self.slippage_model,
+                        ),
                         2,
                     )
                     leg["exit_fill_price_provenance"] = "CONFIGURED_MODEL"
@@ -1653,38 +1754,55 @@ class AlgoverseEngine:
                     }
 
                 exit_market_price = float(leg.get("exit_market_price", leg.get("current_premium", entry_price)))
-                leg_gross = (exit_market_price - entry_price) * direction * quantity
+                entry_market_price = float(
+                    leg.get("entry_market_price", entry_price)
+                )
+                entry_fill_price = float(
+                    leg.get("entry_fill_price", entry_price)
+                )
+                exit_fill_price = float(
+                    leg.get("exit_fill_price", exit_market_price)
+                )
+                leg_gross = (
+                    exit_market_price - entry_market_price
+                ) * direction * quantity
                 gross_profit += leg_gross
-                leg_slip = round(self.slippage * quantity, 2)
+                leg_slip = calculate_slippage_cost(
+                    entry_fill=entry_fill_price,
+                    exit_fill=exit_fill_price,
+                    market_entry=entry_market_price,
+                    market_exit=exit_market_price,
+                    quantity=quantity,
+                )
                 slippage_cost += leg_slip
 
-                entry_val = entry_price * quantity
-                exit_val = exit_market_price * quantity
-                leg_trans_costs = 0.0
-                try:
-                    entry_costs = calculate_published_charges(
-                        entry_val,
-                        side="BUY" if is_buy else "SELL",
-                        trade_date=entry_date,
-                        segment="Option",
-                        strategy_type=self.strategy_type,
-                        exchange="NSE",
-                    )
-                    exit_costs = calculate_published_charges(
-                        exit_val,
-                        side="SELL" if is_buy else "BUY",
-                        trade_date=final_time.date(),
-                        segment="Option",
-                        strategy_type=self.strategy_type,
-                        exchange="NSE",
-                    )
-                    leg_trans_costs = float(entry_costs.get("total", 0.0)) + float(exit_costs.get("total", 0.0))
-                    cost_bases.extend([str(entry_costs.get("cost_basis", "UNCONFIGURED")), str(exit_costs.get("cost_basis", "UNCONFIGURED"))])
-                    leg["entry_charges"] = round(float(entry_costs.get("total", 0.0)), 2)
-                    leg["exit_charges"] = round(float(exit_costs.get("total", 0.0)), 2)
-                except Exception:
-                    leg_trans_costs = 0.0
-                    cost_bases.append("UNCONFIGURED")
+                entry_val = entry_fill_price * quantity
+                exit_val = exit_fill_price * quantity
+                entry_costs = calculate_published_charges(
+                    entry_val,
+                    side="BUY" if is_buy else "SELL",
+                    trade_date=entry_date,
+                    segment="Option",
+                    strategy_type=self.strategy_type,
+                    exchange="NSE",
+                )
+                exit_costs = calculate_published_charges(
+                    exit_val,
+                    side="SELL" if is_buy else "BUY",
+                    trade_date=final_time.date(),
+                    segment="Option",
+                    strategy_type=self.strategy_type,
+                    exchange="NSE",
+                )
+                entry_charge = _configured_charge_total(entry_costs)
+                exit_charge = _configured_charge_total(exit_costs)
+                leg_trans_costs = entry_charge + exit_charge
+                cost_bases.extend([
+                    str(entry_costs["cost_basis"]),
+                    str(exit_costs["cost_basis"]),
+                ])
+                leg["entry_charges"] = round(entry_charge, 2)
+                leg["exit_charges"] = round(exit_charge, 2)
 
                 transaction_costs += leg_trans_costs
                 leg["transaction_costs"] = round(leg_trans_costs, 2)
@@ -1719,6 +1837,11 @@ class AlgoverseEngine:
                 "transaction_costs": round(transaction_costs, 2),
                 "slippage_cost": round(slippage_cost, 2),
                 "cost_basis": trade_cost_basis,
+                "data_verification": (
+                    "UNVERIFIED"
+                    if trade_cost_basis in {"UNVERIFIED", "UNCONFIGURED"}
+                    else "VERIFIED"
+                ),
                 "cumulative_profit": round(running_cum_profit, 2),
                 "legs": active_position["all_legs"],
                 "remaining_legs": [],
@@ -1899,8 +2022,8 @@ class AlgoverseEngine:
                     leg["pnl"] = round(pnl, 2)
 
                 pos_cost = active_position.get("total_cost", 1000.0)
-                sl_pct = active_position.get("sl_pct", 25.0)
-                tp_pct = active_position.get("tp_pct", 50.0)
+                sl_pct = active_position.get("sl_pct")
+                tp_pct = active_position.get("tp_pct")
 
                 # Peak profit tracking
                 active_position["peak_pnl"] = max(active_position.get("peak_pnl", 0.0), total_pos_pnl)
@@ -1948,13 +2071,17 @@ class AlgoverseEngine:
                     if active_position.get("sl_type") == "pts" and active_position.get("sl_pts") is not None:
                         if total_pos_pnl <= -(float(active_position["sl_pts"]) * total_pos_qty):
                             is_case_sl = True
-                    elif total_pos_pnl <= -(pos_cost * sl_pct / 100.0):
+                    elif sl_pct is not None and total_pos_pnl <= -(
+                        pos_cost * float(sl_pct) / 100.0
+                    ):
                         is_case_sl = True
 
                     if active_position.get("tp_type") == "pts" and active_position.get("tp_pts") is not None:
                         if total_pos_pnl >= (float(active_position["tp_pts"]) * total_pos_qty):
                             is_case_tp = True
-                    elif total_pos_pnl >= (pos_cost * tp_pct / 100.0):
+                    elif tp_pct is not None and total_pos_pnl >= (
+                        pos_cost * float(tp_pct) / 100.0
+                    ):
                         is_case_tp = True
 
                     if is_case_sl:
@@ -1969,6 +2096,7 @@ class AlgoverseEngine:
 
                 if exit_now:
                     gross_profit = 0.0
+                    slippage_cost = 0.0
                     transaction_costs = 0.0
                     cost_bases = []
                     trade_provenance_values = []
@@ -1986,8 +2114,16 @@ class AlgoverseEngine:
                             leg.get("entry_market_price", leg["entry_premium"])
                         )
                         exit_market_price = float(leg["current_premium"])
-                        entry_value = entry_market_price * quantity
-                        exit_value = exit_market_price * quantity
+                        entry_fill_price = float(
+                            leg.get("entry_fill_price", entry_market_price)
+                        )
+                        exit_fill_price = apply_slippage(
+                            "SELL" if is_buy else "BUY",
+                            exit_market_price,
+                            model=self.slippage_model,
+                        )
+                        entry_value = entry_fill_price * quantity
+                        exit_value = exit_fill_price * quantity
                         entry_costs = calculate_published_charges(
                             entry_value,
                             side=action,
@@ -2004,9 +2140,17 @@ class AlgoverseEngine:
                             strategy_type=self.strategy_type,
                             exchange=exchange,
                         )
-                        leg_transaction_costs = (
-                            float(entry_costs["total"]) + float(exit_costs["total"])
+                        entry_charge = _configured_charge_total(entry_costs)
+                        exit_charge = _configured_charge_total(exit_costs)
+                        leg_transaction_costs = entry_charge + exit_charge
+                        leg_slippage_cost = calculate_slippage_cost(
+                            entry_fill=entry_fill_price,
+                            exit_fill=exit_fill_price,
+                            market_entry=entry_market_price,
+                            market_exit=exit_market_price,
+                            quantity=quantity,
                         )
+                        slippage_cost += leg_slippage_cost
                         transaction_costs += leg_transaction_costs
                         cost_bases.extend([
                             str(entry_costs["cost_basis"]),
@@ -2024,13 +2168,8 @@ class AlgoverseEngine:
                         )
                         trade_provenance_values.append(market_price_provenance)
                         trade_price_provenance.append(market_price_provenance)
-                        exit_fill_price = (
-                            exit_market_price - self.slippage
-                            if is_buy
-                            else exit_market_price + self.slippage
-                        )
-                        leg["entry_charges"] = round(float(entry_costs["total"]), 2)
-                        leg["exit_charges"] = round(float(exit_costs["total"]), 2)
+                        leg["entry_charges"] = round(entry_charge, 2)
+                        leg["exit_charges"] = round(exit_charge, 2)
                         leg["transaction_costs"] = round(
                             leg_transaction_costs, 2
                         )
@@ -2047,7 +2186,7 @@ class AlgoverseEngine:
                             "fill_price": round(exit_fill_price, 2),
                             "fill_price_provenance": "CONFIGURED_MODEL",
                         }
-                    net_profit = total_pos_pnl - transaction_costs
+                    net_profit = gross_profit - slippage_cost - transaction_costs
                     trade_cost_basis = combine_cost_bases(cost_bases)
                     trade_price_source = (
                         "ACTUAL_HISTORICAL"
@@ -2079,9 +2218,14 @@ class AlgoverseEngine:
                         "profit": round(net_profit, 2),
                         "gross_profit": round(gross_profit, 2),
                         "transaction_costs": round(transaction_costs, 2),
-                        "slippage_cost": round(gross_profit - total_pos_pnl, 2),
+                        "slippage_cost": round(slippage_cost, 2),
                         "capital_required": active_position.get("capital_required", active_position.get("total_cost", 0.0)),
                         "cost_basis": trade_cost_basis,
+                        "data_verification": (
+                            "UNVERIFIED"
+                            if trade_cost_basis in {"UNVERIFIED", "UNCONFIGURED"}
+                            else "VERIFIED"
+                        ),
                         "price_provenance": trade_price_source,
                         "duration_seconds": int(t.timestamp()) - entry_timestamp,
                         "cumulative_profit": round(running_cum_profit, 2),
@@ -2236,12 +2380,17 @@ class AlgoverseEngine:
                                     if segment == "Equity"
                                     else "CONFIGURED_MODEL"
                                 )
+                                entry_fill_price = apply_slippage(
+                                    act.upper(),
+                                    float(prem),
+                                    model=self.slippage_model,
+                                )
                                 leg_item.update({
                                     "entry_market_price": round(prem, 2),
                                     "entry_market_price_provenance": (
                                         market_price_provenance
                                     ),
-                                    "entry_fill_price": round(prem, 2),
+                                    "entry_fill_price": round(entry_fill_price, 2),
                                     "entry_fill_price_provenance": (
                                         "CONFIGURED_MODEL"
                                     ),
@@ -2253,7 +2402,7 @@ class AlgoverseEngine:
                                         "market_price_provenance": (
                                             market_price_provenance
                                         ),
-                                        "fill_price": round(prem, 2),
+                                        "fill_price": round(entry_fill_price, 2),
                                         "fill_price_provenance": (
                                             "CONFIGURED_MODEL"
                                         ),
@@ -2283,10 +2432,18 @@ class AlgoverseEngine:
                             "total_cost": max(100.0, total_cost),
                             "capital_required": round(capital_required, 2),
                             "sl_type": str(case.get("sl_type") or "pct").lower(),
-                            "sl_pct": float(case.get("stop_loss_pct") or self.risk_mgmt.get("transaction_sl_pct", 25.0)),
+                            "sl_pct": (
+                                float(case.get("stop_loss_pct"))
+                                if case.get("stop_loss_pct") is not None
+                                else self.risk_mgmt.get("transaction_sl_pct")
+                            ),
                             "sl_pts": float(case.get("stop_loss_pts") or 0.0) if case.get("stop_loss_pts") is not None else None,
                             "tp_type": str(case.get("tp_type") or "pct").lower(),
-                            "tp_pct": float(case.get("take_profit_pct") or self.risk_mgmt.get("transaction_tp_pct", 50.0)),
+                            "tp_pct": (
+                                float(case.get("take_profit_pct"))
+                                if case.get("take_profit_pct") is not None
+                                else self.risk_mgmt.get("transaction_tp_pct")
+                            ),
                             "tp_pts": float(case.get("take_profit_pts") or 0.0) if case.get("take_profit_pts") is not None else None,
                             "exit_when": case.get("exit_when", []),
                             "peak_pnl": 0.0,
@@ -2311,6 +2468,11 @@ class AlgoverseEngine:
                 accumulated_transaction_costs, 2
             )
             result["cost_basis"] = combine_cost_bases(trade_cost_bases)
+            result["data_verification"] = (
+                "UNVERIFIED"
+                if result["cost_basis"] in {"UNVERIFIED", "UNCONFIGURED"}
+                else "VERIFIED"
+            )
             result["price_provenance"] = (
                 "ACTUAL_HISTORICAL"
                 if all(
@@ -2952,13 +3114,23 @@ class AlgoverseEngine:
             if str(state.get("sl_type") or "pct").lower() == "pts" and state.get("sl_pts") is not None:
                 if basket_pnl <= -(float(state["sl_pts"]) * max(1, total_pos_qty)):
                     case_sl_hit = True
-            elif float(state.get("sl_pct", 25.0)) > 0 and basket_pnl <= -(pos_cost * float(state.get("sl_pct", 25.0)) / 100.0):
+            elif (
+                state.get("sl_pct") is not None
+                and float(state["sl_pct"]) > 0
+                and basket_pnl
+                <= -(pos_cost * float(state["sl_pct"]) / 100.0)
+            ):
                 case_sl_hit = True
 
             if str(state.get("tp_type") or "pct").lower() == "pts" and state.get("tp_pts") is not None:
                 if basket_pnl >= (float(state["tp_pts"]) * max(1, total_pos_qty)):
                     case_tp_hit = True
-            elif float(state.get("tp_pct", 50.0)) > 0 and basket_pnl >= (pos_cost * float(state.get("tp_pct", 50.0)) / 100.0):
+            elif (
+                state.get("tp_pct") is not None
+                and float(state["tp_pct"]) > 0
+                and basket_pnl
+                >= (pos_cost * float(state["tp_pct"]) / 100.0)
+            ):
                 case_tp_hit = True
 
             if case_sl_hit:

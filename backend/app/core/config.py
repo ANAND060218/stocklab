@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     AI_PROVIDER_MODEL: str = ""
     AI_ENCRYPTION_KEY: str = ""
     ENABLE_LIVE_TRADING: bool = False
+    STRICT_REFERENCE_DATA: bool = False
     LIVE_MAX_ORDER_QUANTITY: int = 10
     LIVE_MAX_ORDER_NOTIONAL: float = 25_000.0
     LIVE_MAX_DAILY_LOSS: float = 1_000.0

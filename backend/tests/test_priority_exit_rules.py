@@ -42,6 +42,7 @@ def _strategy() -> dict:
         "timeframe": "5m",
         "capital": 100_000,
         "slippage": 0,
+        "transaction_costs": {"exchange": "NSE"},
         "strategy_type": "intraday",
         "trading_window": {
             "start_time": "09:15",
@@ -49,7 +50,10 @@ def _strategy() -> dict:
         },
         "risk_management": {
             "max_transactions_per_day": 1,
+            "transaction_sl_pct": None,
+            "transaction_tp_pct": None,
         },
+        "exit_rules": {},
         "cases": [{
             "case_id": 1,
             "entry_when": [{

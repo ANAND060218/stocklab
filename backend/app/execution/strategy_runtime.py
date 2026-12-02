@@ -3414,11 +3414,15 @@ class StrategyRuntimeService:
         fill_quantity: int,
         fill_price: float,
     ) -> None:
+        fill_time = order.updated_at
+        if fill_time is None:
+            raise RuntimeError("The broker fill is missing its reconciliation timestamp.")
+        fill_time = _aware_utc(fill_time)
         signal = await db.get(StrategySignal, int(pending["signal_id"]))
         if signal:
             signal.was_executed = True
             signal.execution_price = fill_price
-            signal.execution_time = datetime.now(timezone.utc)
+            signal.execution_time = fill_time
         if pending["action"] == "OPEN":
             if instance.current_position != "FLAT":
                 raise RuntimeError("Cannot apply a live entry fill while a position is already open.")
@@ -3426,7 +3430,7 @@ class StrategyRuntimeService:
             instance.position_qty = fill_quantity
             instance.avg_entry_price = fill_price
             instance.current_sl = pending.get("stop_loss")
-            runtime["position_entry_time"] = datetime.now(timezone.utc).isoformat()
+            runtime["position_entry_time"] = fill_time.isoformat()
             runtime["position_entry_order_db_id"] = order.id
             return
 
@@ -3441,6 +3445,10 @@ class StrategyRuntimeService:
         gross_pnl = (fill_price - entry_price) * direction * fill_quantity
 
         # Calculate exact statutory charges for real broker trade
+        exit_time = fill_time
+        entry_time = runtime.get("position_entry_time")
+        if not entry_time:
+            raise RuntimeError("The broker position is missing its entry fill timestamp.")
         charges = ChargeCalculator.calculate_roundtrip(
             entry_side=old_side,
             quantity=fill_quantity,
@@ -3449,6 +3457,8 @@ class StrategyRuntimeService:
             product="INTRADAY",
             instrument_type="equity",
             exchange="NSE",
+            entry_time=entry_time,
+            exit_time=exit_time,
         )
         net_pnl = gross_pnl - charges.total_charges
 
@@ -3460,9 +3470,9 @@ class StrategyRuntimeService:
                 entry_order_id=runtime.get("position_entry_order_db_id"),
                 exit_order_id=order.id,
                 entry_time=_aware_utc(
-                    runtime.get("position_entry_time") or datetime.now(timezone.utc)
+                    entry_time
                 ),
-                exit_time=datetime.now(timezone.utc),
+                exit_time=exit_time,
                 side=old_side,
                 quantity=fill_quantity,
                 entry_price=entry_price,
