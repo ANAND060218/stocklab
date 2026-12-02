@@ -15,7 +15,7 @@ from backend.app.strategies.condition_registry import (
         ("<", {"current_lhs": 1, "current_rhs": 2}, True),
         (">=", {"current_lhs": 2, "current_rhs": 2}, True),
         ("<=", {"current_lhs": 2, "current_rhs": 2}, True),
-        ("==", {"current_lhs": 2, "current_rhs": 2.0001}, True),
+        ("==", {"current_lhs": 2, "current_rhs": 2.0000005}, True),
         ("!=", {"current_lhs": 2, "current_rhs": 3}, True),
         (
             "CROSSES_ABOVE",
@@ -57,6 +57,7 @@ def test_operator_metadata_exposes_all_supported_operators():
     assert set(condition_operator_metadata()) == {
         ">", "<", ">=", "<=", "==", "!=", "CROSSES_ABOVE",
         "CROSSES_BELOW", "BETWEEN", "OUTSIDE", "RISING", "FALLING",
+        "IS_TRUE", "IS_FALSE",
     }
 
 
@@ -75,3 +76,45 @@ def test_unknown_operator_returns_unavailable_not_true():
         "current_lhs": 1,
         "current_rhs": 0,
     }) is None
+
+
+def test_D27_equal_uses_absolute_tolerance_around_zero():
+    assert evaluate_condition_operator("==", {
+        "current_lhs": 0.0,
+        "current_rhs": 5e-7,
+    }) is True
+    assert evaluate_condition_operator("!=", {
+        "current_lhs": 0.0,
+        "current_rhs": 2e-6,
+    }) is True
+
+
+def test_between_without_upper_bound_is_not_a_runtime_exception():
+    assert evaluate_condition_operator("BETWEEN", {
+        "current_lhs": 5,
+        "current_rhs": 1,
+        "condition": {},
+    }) is False
+
+
+def test_crosses_accept_numeric_rhs_and_boolean_indicators_have_explicit_ops():
+    assert evaluate_condition_operator("CROSSES_ABOVE", {
+        "previous_lhs": 29,
+        "previous_rhs": 30,
+        "current_lhs": 31,
+        "current_rhs": 30,
+    }) is True
+    assert evaluate_condition_operator("IS_TRUE", {"current_lhs": 1}) is True
+    assert evaluate_condition_operator("IS_FALSE", {"current_lhs": 0}) is True
+    assert set(condition_operator_metadata()) >= {"IS_TRUE", "IS_FALSE"}
+
+
+def test_rising_and_falling_are_strict_by_default_with_explicit_nonstrict_mode():
+    assert evaluate_condition_operator("RISING", {
+        "lhs_history": [1, 1, 2],
+        "condition": {"strict": False},
+    }) is True
+    assert evaluate_condition_operator("RISING", {
+        "lhs_history": [1, 1, 2],
+        "condition": {"strict": True},
+    }) is False

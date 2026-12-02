@@ -2,29 +2,29 @@ import asyncio
 import copy
 import json
 import unittest
+import warnings
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-import warnings
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from algoverse_unified_engine import AlgoverseEngine
 from backend.app.api import backtest, market_data
+from backend.app.indicators import (
+    IndicatorCalculator,
+    calculate_indicator_series,
+    indicator_data_status,
+    indicator_output_labels,
+    indicator_registry,
+    normalize_indicator_settings,
+)
 from backend.app.market_data.upstox_derivatives import (
     HistoricalMarketDataError,
     UpstoxDerivativesData,
     attach_index_futures_candles,
-)
-from backend.app.indicators import (
-    IndicatorCalculator,
-    calculate_indicator_series,
-    indicator_output_labels,
-    indicator_output_labels,
-    indicator_data_status,
-    indicator_registry,
-    normalize_indicator_settings,
 )
 
 
@@ -592,21 +592,21 @@ class IndicatorFormulaTests(unittest.TestCase):
         self.assertAlmostEqual(values["ADX Minus DI (2)"].iloc[3], 0)
         self.assertAlmostEqual(values["ADX ADX (2)"].iloc[3], 100)
 
-    def test_ichimoku_is_calculation_aligned_without_future_values(self):
+    def test_ichimoku_senkou_spans_are_forward_displaced(self):
         close = list(range(1, 60))
         frame = candles(close)
         values = calculate_indicator_series(frame, [
             {"type": "ICHIMOKU", "tenkan": 2, "kijun": 3, "senkou": 4, "displacement": 2},
         ], False)
-        self.assertTrue(values["Ichimoku (2, 3, 4) Senkou B"].iloc[:3].isna().all())
-        self.assertAlmostEqual(values["Ichimoku (2, 3, 4) Senkou B"].iloc[3], 2.5)
-        self.assertAlmostEqual(values["Ichimoku (2, 3, 4) Senkou B"].iloc[10], 9.5)
+        self.assertTrue(values["Ichimoku (2, 3, 4) Senkou B"].iloc[:5].isna().all())
+        self.assertAlmostEqual(values["Ichimoku (2, 3, 4) Senkou B"].iloc[5], 2.5)
+        self.assertAlmostEqual(values["Ichimoku (2, 3, 4) Senkou B"].iloc[12], 9.5)
 
     def test_parabolic_sar_aroon_chandelier_and_kama_outputs(self):
         frame = candles(
             list(range(1, 61)),
             high=list(range(2, 62)),
-            low=list(range(0, 60)),
+            low=list(range(60)),
         )
         values = calculate_indicator_series(frame, [
             {"type": "PSAR", "step": 0.02, "max_step": 0.2},
@@ -1536,6 +1536,289 @@ class UpstoxFuturesVolumeTests(unittest.TestCase):
         self.assertNotIn(("future", weekly_expiry), contract_requests)
         self.assertIn(("future", monthly_expiry), contract_requests)
         self.assertEqual(aligned.iloc[0], 150)
+
+
+def test_group2_hand_calculated_indicator_outputs_and_warmup():
+    index = pd.date_range("2026-01-05 09:15", periods=5, freq="5min", tz="Asia/Kolkata")
+    frame = candles([10, 11, 12, 11, 13], index=index)
+    settings = [
+        {"type": "SMA", "period": 3},
+        {"type": "EMA", "period": 3},
+        {"type": "RSI", "period": 3},
+        {"type": "ATR", "period": 3},
+        {"type": "MACD", "fast": 2, "slow": 3, "signal": 2},
+        {"type": "BOLLINGER", "period": 3, "multiplier": 2},
+    ]
+
+    values = calculate_indicator_series(frame, settings, include_defaults=False)
+
+    np.testing.assert_allclose(
+        values["SMA 3"].to_numpy(),
+        [np.nan, np.nan, 11.0, 11.3333333333, 12.0],
+        equal_nan=True,
+    )
+    np.testing.assert_allclose(
+        values["EMA 3"].to_numpy(),
+        [np.nan, np.nan, 11.0, 11.0, 12.0],
+        equal_nan=True,
+    )
+    assert values["RSI (3)"].iloc[:3].isna().all()
+    assert values["RSI (3)"].iloc[3] == pytest.approx(66.6666666667)
+    assert values["RSI (3)"].iloc[4] == pytest.approx(83.3333333333)
+    np.testing.assert_allclose(
+        values["ATR (3)"].to_numpy(),
+        [np.nan, np.nan, 2.0, 2.0, 7 / 3],
+        equal_nan=True,
+    )
+    assert values["MACD Histogram (2, 3, 2)"].iloc[4] == pytest.approx(0.0185185185)
+    assert values["Bollinger Upper (3, 2)"].iloc[2] == pytest.approx(
+        11 + 2 * np.sqrt(2 / 3)
+    )
+
+
+def test_group2_ichimoku_cloud_is_forward_displaced_and_chikou_is_rejected():
+    from backend.app.strategies.conditions.validation import validate_conditions
+
+    index = pd.date_range("2026-01-05 09:15", periods=12, freq="5min", tz="Asia/Kolkata")
+    frame = candles(np.arange(100.0, 112.0), index=index)
+    config = {
+        "type": "ICHIMOKU",
+        "tenkan": 2,
+        "kijun": 3,
+        "senkou": 4,
+        "displacement": 2,
+    }
+    values = calculate_indicator_series(frame, [config], include_defaults=False)
+    span_a = (
+        (frame["high"].rolling(2, min_periods=2).max()
+         + frame["low"].rolling(2, min_periods=2).min()) / 2
+        + (frame["high"].rolling(3, min_periods=3).max()
+           + frame["low"].rolling(3, min_periods=3).min()) / 2
+    ) / 2
+    span_b = (
+        frame["high"].rolling(4, min_periods=4).max()
+        + frame["low"].rolling(4, min_periods=4).min()
+    ) / 2
+    np.testing.assert_allclose(
+        values["Ichimoku (2, 3, 4) Senkou A"],
+        span_a.shift(2),
+        equal_nan=True,
+    )
+    np.testing.assert_allclose(
+        values["Ichimoku (2, 3, 4) Senkou B"],
+        span_b.shift(2),
+        equal_nan=True,
+    )
+
+    issues = validate_conditions(
+        [{"entry_when": [
+            {
+                "lhs": "Ichimoku (2, 3, 4) Chikou",
+                "op": ">",
+                "rhs_value": 0,
+            },
+            {
+                "lhs": "Ichimoku (2, 3, 4) Chikou Slope",
+                "op": ">",
+                "rhs_value": 0,
+            },
+        ]}],
+        available_columns=set(values),
+    )
+    assert sum(issue["code"] == "LOOKAHEAD_INDICATOR" for issue in issues) == 2
+
+
+def test_group2_supertrend_pine_direction_alias_and_future_independence():
+    rng = np.random.default_rng(42)
+    index = pd.date_range("2026-01-05 09:15", periods=80, freq="5min", tz="Asia/Kolkata")
+    close = 100 + np.cumsum(rng.normal(0, 1, len(index)))
+    high = close + rng.uniform(0.1, 2, len(index))
+    low = close - rng.uniform(0.1, 2, len(index))
+    volume = rng.integers(10, 1000, len(index))
+    frame = candles(close, high=high, low=low, volume=volume, index=index)
+    configs = [
+        {"type": "EMA", "period": 5},
+        {"type": "RSI", "period": 5},
+        {"type": "ATR", "period": 5},
+        {"type": "MACD", "fast": 3, "slow": 5, "signal": 2},
+        {"type": "BOLLINGER", "period": 5},
+        {"type": "SUPERTREND", "period": 3, "multiplier": 2},
+        {"type": "PSAR"},
+        {"type": "CHANDELIER", "period": 5},
+        {"type": "FISHER", "period": 5},
+        {"type": "ADX", "period": 5},
+        {"type": "CCI", "period": 5},
+        {"type": "MFI", "period": 5},
+        {"type": "ICHIMOKU", "tenkan": 3, "kijun": 5, "senkou": 8, "displacement": 2},
+    ]
+
+    values = calculate_indicator_series(frame, configs, include_defaults=False)
+    direction = values["Supertrend (3, 2) Direction"]
+    pine_direction = values["Supertrend (3, 2) Direction (Pine)"]
+
+    np.testing.assert_allclose(pine_direction, -direction, equal_nan=True)
+    cutoff = 50
+    altered = frame.copy()
+    altered_close = close[cutoff:] + rng.normal(50, 5, len(index) - cutoff)
+    altered.loc[index[cutoff:], "close"] = altered_close
+    altered.loc[index[cutoff:], "high"] = altered_close + rng.uniform(
+        0.1, 2, len(index) - cutoff
+    )
+    altered.loc[index[cutoff:], "low"] = altered_close - rng.uniform(
+        0.1, 2, len(index) - cutoff
+    )
+    altered.loc[index[cutoff:], "volume"] *= 3
+    future_changed = calculate_indicator_series(
+        altered,
+        configs,
+        include_defaults=False,
+    )
+    for name in values:
+        if "chikou" in name.casefold().split():
+            continue
+        np.testing.assert_allclose(
+            values[name].iloc[:cutoff],
+            future_changed[name].iloc[:cutoff],
+            equal_nan=True,
+            err_msg=name,
+        )
+
+
+def test_group2_supertrend_and_adx_match_hand_computed_trend_fixture():
+    close = np.arange(100.0, 130.0)
+    frame = candles(close, high=close + 1, low=close - 1)
+
+    values = calculate_indicator_series(
+        frame,
+        [
+            {"type": "SUPERTREND", "period": 1, "multiplier": 1},
+            {"type": "ADX", "period": 1},
+        ],
+        include_defaults=False,
+    )
+
+    np.testing.assert_allclose(values["Supertrend (1, 1)"], close - 2)
+    assert values["Supertrend (1, 1) Direction"].dropna().eq(1).all()
+    assert values["ADX Plus DI (1)"].iloc[1:].eq(50).all()
+    assert values["ADX Minus DI (1)"].iloc[1:].eq(0).all()
+    assert values["ADX ADX (1)"].iloc[1:].eq(100).all()
+
+
+def test_D15_rsi_legacy_alias_matches_wilder_output():
+    from backend.app.indicators import legacy_aliases
+
+    frame = candles([100 + value for value in range(14)] + [112])
+    values = calculate_indicator_series(
+        frame,
+        [{"type": "RSI", "period": 14}],
+        include_defaults=False,
+    )
+    alias = legacy_aliases()["rsi"]
+
+    assert alias == "RSI (14)"
+    assert values[alias].iloc[:14].isna().all()
+    # 13 gains and one loss seed Wilder averages: RSI = 100 * 13 / 14.
+    assert values[alias].iloc[14] == pytest.approx(100 * 13 / 14)
+
+
+def test_group2_incremental_indicator_updates_match_full_recompute(monkeypatch):
+    from backend.app.indicators import engine as indicator_engine
+
+    index = pd.date_range("2026-01-05 09:15", periods=100, freq="5min", tz="UTC")
+    close = 100 + np.sin(np.arange(100) / 4) * 3 + np.arange(100) * 0.1
+    frame = candles(close, index=index)
+    settings = [
+        {"type": "EMA", "period": 9},
+        {"type": "SMA", "period": 10},
+        {"type": "RSI", "period": 14},
+        {"type": "ATR", "period": 14},
+        {"type": "MACD", "fast": 12, "slow": 26, "signal": 9},
+        {"type": "BOLLINGER", "period": 20, "multiplier": 2},
+    ]
+    calculator = IndicatorCalculator(settings)
+    calculator.update(frame.iloc[:50])
+    original = indicator_engine.calculate_indicator_series
+    calculated_lengths = []
+
+    def bounded_calculation(candles_frame, *args, **kwargs):
+        calculated_lengths.append(len(candles_frame))
+        assert len(candles_frame) <= 50
+        return original(candles_frame, *args, **kwargs)
+
+    monkeypatch.setattr(
+        indicator_engine,
+        "calculate_indicator_series",
+        bounded_calculation,
+    )
+    updated = calculator.update(frame.iloc[50:])
+    monkeypatch.setattr(indicator_engine, "calculate_indicator_series", original)
+    expected = original(frame, settings, include_defaults=False)
+
+    assert calculated_lengths
+    assert all(len(values) == len(frame) for values in updated.values())
+    for name in expected:
+        np.testing.assert_allclose(updated[name], expected[name], equal_nan=True)
+
+
+def test_group2_incremental_update_recalculates_historical_corrections():
+    index = pd.date_range("2026-01-05 09:15", periods=100, freq="5min", tz="UTC")
+    close = 100 + np.sin(np.arange(100) / 4) * 3 + np.arange(100) * 0.1
+    frame = candles(close, index=index)
+    settings = [
+        {"type": "EMA", "period": 9},
+        {"type": "SMA", "period": 10},
+        {"type": "RSI", "period": 14},
+    ]
+    calculator = IndicatorCalculator(settings)
+    calculator.update(frame.iloc[:50])
+
+    corrected = frame.copy()
+    corrected.iloc[49, corrected.columns.get_loc("close")] += 5
+    updated = calculator.update(corrected.iloc[40:80])
+    expected = calculate_indicator_series(
+        corrected.iloc[:80],
+        settings,
+        include_defaults=False,
+    )
+
+    for name in expected:
+        np.testing.assert_allclose(updated[name], expected[name], equal_nan=True)
+
+
+def test_group2_htf_indicator_appears_only_after_higher_timeframe_close():
+    index = pd.date_range("2026-01-05 09:15", periods=8, freq="5min", tz="Asia/Kolkata")
+    frame = candles(np.arange(100.0, 108.0), index=index)
+    config = {"type": "EMA", "period": 1, "timeframe": "15m"}
+
+    values = calculate_indicator_series(frame, [config], include_defaults=False)
+    series = values["EMA 1 [15m]"]
+
+    assert series.iloc[:3].isna().all()
+    assert series.loc[pd.Timestamp("2026-01-05 09:30", tz="Asia/Kolkata")] == 102.0
+    assert series.loc[pd.Timestamp("2026-01-05 09:45", tz="Asia/Kolkata")] == 105.0
+
+
+def test_group2_candle_index_contract_and_explicit_legacy_aliases():
+    from backend.app.indicators import legacy_aliases
+    from backend.app.indicators.engine import (
+        assert_open_time_index,
+        normalize_candle_index,
+    )
+
+    index = pd.date_range("2026-01-05 09:20", periods=3, freq="5min", tz="UTC")
+    frame = candles([100.0, 101.0, 102.0], index=index)
+    frame.attrs["timeframe"] = "5m"
+    normalized = normalize_candle_index(frame, convention="close_time")
+
+    assert normalized.index[0] == pd.Timestamp("2026-01-05 09:15", tz="UTC")
+    assert_open_time_index(normalized)
+    aliases = legacy_aliases()
+    assert aliases["rsi"] == "RSI (14)"
+    assert aliases["atr"] == "ATR (14)"
+    assert aliases["ema9"] == "EMA 9 (Fast)"
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        assert_open_time_index(frame.set_axis(frame.index.tz_localize(None)))
 
 
 if __name__ == "__main__":

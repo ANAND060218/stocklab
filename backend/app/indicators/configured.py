@@ -9,6 +9,7 @@ from .engine import (
     indicator_label,
     indicator_output_labels,
     indicator_registry,
+    legacy_aliases,
     normalize_indicator_settings,
 )
 from .registry import (
@@ -33,5 +34,6 @@ __all__ = [
     "indicator_label",
     "indicator_output_labels",
     "indicator_registry",
+    "legacy_aliases",
     "normalize_indicator_settings",
 ]

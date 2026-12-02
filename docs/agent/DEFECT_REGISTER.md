@@ -10,8 +10,8 @@ not complete or consistent across callers.
 |---|---|---|
 | D01 | CONFIRMED | `backend/app/api/backtest.py:470` — `sharpe_ratio=1.45 if total_ret_pct > 0 else 0.65` |
 | D02 | CONFIRMED | `algoverse_unified_engine.py:3324` — `max_dd / peak_eq` after the loop has left `peak_eq` at the final peak |
-| D03 | CONFIRMED | `algoverse_unified_engine.py:800` — windowed below-cross uses `k_curr_l < k_prev_r` |
-| D04 | CONFIRMED | `algoverse_unified_engine.py:664,684`; `canonical_schema.py:295` — `"TIME" in lhs_raw.upper()` / `"DAY" in lhs_raw.upper()` |
+| D03 | PARTIAL | `backend/app/strategies/conditions/evaluator.py::_compare_leaf`; `backend/tests/test_group2_conditions.py::test_D03_windowed_cross_below_compares_the_current_right_operand` — new evaluator uses the current RHS; legacy root-engine evaluation remains until Group 5 migration |
+| D04 | PARTIAL | `backend/app/strategies/conditions/operands.py::resolve_operand`; `backend/tests/test_group2_conditions.py::test_D04_time_and_day_operands_are_typed_and_use_index_timezone` — new operands use exact typed names; legacy root-engine evaluation remains until Group 5 migration |
 | D05 | CONFIRMED | `algoverse_unified_engine.py:1111,1289,1765,2106` — a `-1e9` default is interpreted with different sign comparisons in separate paths |
 | D06 | PARTIAL | `algoverse_unified_engine.py:1100-1300,1764-2000` — derivative and synthetic paths have separate lifecycle loops; support is not shared |
 | D07 | PARTIAL | `canonical_schema.py:242-260`; `api/backtest.py:516-519` — legacy feature flags migrate partially; `re_entry_trigger` is not migrated |
@@ -22,7 +22,7 @@ not complete or consistent across callers.
 | D12 | FIXED | `algoverse_unified_engine.py:69-81,2060-2170`; `backend/app/backtest/financial.py`; `backend/tests/test_financial_calculations.py::test_D12_engine_does_not_turn_unconfigured_charges_into_zero`; `backend/tests/test_group1_foundation.py::test_D12_financial_shim_requires_explicit_unconfigured_opt_in` — null totals raise, and the legacy shim requires explicit opt-in for an UNCONFIGURED result |
 | D13 | CONFIRMED | `algoverse_unified_engine.py:1599-1602,2286-2289` — `or ... 25.0` / `or ... 50.0` SL/TP fallbacks |
 | D14 | CONFIRMED | `algoverse_unified_engine.py:3280,3308,3324-3325,3352-3359,3371,3392` — fabricated PF/streak fallback, drawdown days, month-only grouping, credits/risk |
-| D15 | CONFIRMED | `algoverse_unified_engine.py:512-520` — RSI is recomputed with `ewm(alpha=1/14, adjust=False)` and replaces `rsi_14` |
+| D15 | PARTIAL | `backend/app/indicators/engine.py::legacy_aliases`; `backend/tests/test_indicator_engine.py::test_D15_rsi_legacy_alias_matches_wilder_output` — canonical RSI is Wilder-smoothed and explicitly aliased; the root engine's `rsi_14` EWM override remains for Group 5 to remove |
 | D16 | PARTIAL | Engine exit and entry loops are separate per path; entry fills use the decision candle without a canonical `fill_timing` contract (`algoverse_unified_engine.py:1100-2300`) |
 | D17 | CONFIRMED | `algoverse_unified_engine.py:1173-1194` — percentage leg exits compare P&L from a scalar premium; point exits are a separate rule |
 | D18 | CONFIRMED | `backend/app/market_data/upstox_derivatives.py:1858-1872,2008` — `underlying_has_candle_start` selects index convention/resample label |
@@ -31,14 +31,14 @@ not complete or consistent across callers.
 | D21 | CONFIRMED | `backend/app/market_data/upstox_derivatives.py:1988-1993` — request range is capped at expiry and fails when it no longer overlaps |
 | D22 | CONFIRMED | `algoverse_unified_engine.py:82-111,231-232,1531` — static lot/strike maps and a hardcoded expiry fallback remain |
 | D23 | FIXED | `backend/app/market/calendar.py`; `backend/tests/test_group1_foundation.py::test_D23_calendar_adjusts_holiday_expiry_and_uses_special_session` — market sessions and holiday-adjusted expiries use the calendar loader; owner data remains unverified |
-| D24 | CONFIRMED | `algoverse_unified_engine.py:832-868` — flat condition lists are combined sequentially using each condition's `join` |
+| D24 | PARTIAL | `backend/app/strategies/conditions/tree.py::legacy_conditions_to_tree`; `backend/tests/test_group2_conditions.py::test_D24_legacy_lists_use_standard_precedence_and_warn_with_ids` — new tree conversion uses AND-before-OR; legacy root-engine evaluation remains until Group 5 migration |
 | D25 | PARTIAL | `algoverse_unified_engine.py:298,661,703,712` — indicator preparation catches broad errors and unknown operator/reference paths can return `False`; schema catches only validated entrypoints |
-| D26 | CONFIRMED | `backend/app/indicators/engine.py:1090-1103` — Senkou values are not displaced and Chikou is emitted as the source series |
-| D27 | CONFIRMED | `backend/app/strategies/condition_registry.py:130-136`; `canonical_schema.py:304` — equality has only `rel_tol=1e-3`; runtime reads an upper bound |
-| D28 | PARTIAL | `backend/app/indicators/engine.py:386` — `Supertrend Direction` aliases the engine direction; no Pine-direction alias is registered |
+| D26 | PARTIAL | `backend/app/indicators/engine.py` Ichimoku outputs and `conditions/validation.py`; `backend/tests/test_indicator_engine.py::test_group2_ichimoku_cloud_is_forward_displaced_and_chikou_is_rejected` — spans are displaced and the new validator rejects Chikou; legacy caller migration remains |
+| D27 | PARTIAL | `backend/app/strategies/condition_registry.py` and `conditions/validation.py`; `backend/tests/test_group2_conditions.py::test_D27_equality_tolerance_and_missing_between_bound` — tolerance and bounds are validated in the new library; the schema-validation hook still requires downstream wiring |
+| D28 | FIXED | `backend/app/indicators/engine.py` Pine-direction alias; `backend/tests/test_indicator_engine.py::test_group2_supertrend_pine_direction_alias_and_future_independence` — Pine direction is the inverse of native direction and does not use future bars |
 | D29 | ALREADY_FIXED | `backend/app/indicators/registry.py:170,191` — CCI and MFI defaults already specify `price_source: HLC3` |
-| D30 | CONFIRMED | `canonical_schema.py:279`; `indicators/engine.py:350-386` — aliases are collapsed into a `set`/mapping without an ambiguity error |
-| D31 | CONFIRMED | `algoverse_unified_engine.py:877-915,2401-2427` — mask builds by iterating historical rows; diagnostics reevaluate conditions and hardcode indicator categories |
+| D30 | PARTIAL | `backend/app/strategies/conditions/operands.py::resolve_operand`; `backend/tests/test_group2_conditions.py::test_D30_ambiguous_bare_indicator_alias_is_rejected_with_candidates` — new resolver raises with candidates; legacy root-engine lookup remains until Group 5 migration |
+| D31 | PARTIAL | `backend/app/strategies/conditions/evaluator.py::ConditionEvaluator`; `backend/tests/test_group2_conditions.py::test_D31_condition_cache_is_frame_fingerprint_scoped` — new evaluator vectorizes and scopes cached masks; root-engine diagnostics still require Group 5 integration |
 | D32 | PARTIAL | `algoverse_unified_engine.py:164,253-260,2196-2198` — unused duplicate `compute_supertrend` exists; expiry validator is present but is named/limited to iron-condor cases |
 | D40 | CONFIRMED | `backend/app/execution/paper_execution.py:227,243,255-256` — default capital `1000000.0` and price `100.0` |
 | D41 | CONFIRMED | `backend/app/risk/risk_guard.py:46-48`; `paper_execution.py:209,224-225` — mutable shared limits and unbounded `audit_log` |

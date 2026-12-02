@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from itertools import pairwise
 from typing import Any
-
 
 OperatorEvaluator = Callable[[dict[str, Any]], bool]
 
@@ -101,23 +101,82 @@ def case_field_schemas() -> dict[str, dict[str, Any]]:
 
 def _compare(operator: str) -> OperatorEvaluator:
     def evaluate(values: dict[str, Any]) -> bool:
-        left, right = values["current_lhs"], values["current_rhs"]
-        if not math.isfinite(float(left)) or not math.isfinite(float(right)):
-            return False
+        if operator in {"IS_TRUE", "IS_FALSE"}:
+            value = values.get("current_lhs")
+            if isinstance(value, str):
+                normalized = value.strip().casefold()
+                if normalized in {"true", "1", "yes", "on"}:
+                    truth = True
+                elif normalized in {"false", "0", "no", "off", ""}:
+                    truth = False
+                else:
+                    return False
+            elif isinstance(value, (bool, int, float)):
+                truth = bool(value) if isinstance(value, bool) else (
+                    math.isfinite(float(value)) and float(value) != 0
+                )
+            else:
+                return False
+            return truth if operator == "IS_TRUE" else not truth
+
+        condition = values.get("condition") or {}
         if operator == "CROSSES_ABOVE":
+            left = _finite_float(values.get("current_lhs"))
+            right = _finite_float(values.get("current_rhs"))
+            previous_left = _finite_float(values.get("previous_lhs"))
+            previous_right = _finite_float(values.get("previous_rhs"))
+            if (
+                left is None
+                or right is None
+                or previous_left is None
+                or previous_right is None
+            ):
+                return False
             return (
-                math.isfinite(float(values["previous_lhs"]))
-                and math.isfinite(float(values["previous_rhs"]))
-                and values["previous_lhs"] <= values["previous_rhs"]
+                previous_left <= previous_right
                 and left > right
             )
         if operator == "CROSSES_BELOW":
+            left = _finite_float(values.get("current_lhs"))
+            right = _finite_float(values.get("current_rhs"))
+            previous_left = _finite_float(values.get("previous_lhs"))
+            previous_right = _finite_float(values.get("previous_rhs"))
+            if (
+                left is None
+                or right is None
+                or previous_left is None
+                or previous_right is None
+            ):
+                return False
             return (
-                math.isfinite(float(values["previous_lhs"]))
-                and math.isfinite(float(values["previous_rhs"]))
-                and values["previous_lhs"] >= values["previous_rhs"]
+                previous_left >= previous_right
                 and left < right
             )
+        history = values.get("lhs_history", [])
+        if operator in {"RISING", "FALLING"}:
+            if not isinstance(history, (list, tuple)) or len(history) < 2:
+                return False
+            finite_history = [_finite_float(value) for value in history]
+            if any(value is None for value in finite_history):
+                return False
+            comparable_history = [
+                value for value in finite_history if value is not None
+            ]
+            strict = bool(condition.get("strict", True))
+            if operator == "RISING":
+                compare = (lambda left, right: left < right) if strict else (
+                    lambda left, right: left <= right
+                )
+            else:
+                compare = (lambda left, right: left > right) if strict else (
+                    lambda left, right: left >= right
+                )
+            return all(compare(left, right) for left, right in pairwise(comparable_history))
+
+        left = _finite_float(values.get("current_lhs"))
+        right = _finite_float(values.get("current_rhs"))
+        if left is None or right is None:
+            return False
         if operator == ">":
             return left > right
         if operator == "<":
@@ -127,49 +186,72 @@ def _compare(operator: str) -> OperatorEvaluator:
         if operator == "<=":
             return left <= right
         if operator == "==":
-            return math.isclose(left, right, rel_tol=1e-3)
+            rel_tol = _finite_float(condition.get("rel_tol", 1e-9))
+            abs_tol = _finite_float(condition.get("abs_tol", 1e-6))
+            if rel_tol is None or abs_tol is None or rel_tol < 0 or abs_tol < 0:
+                return False
+            return math.isclose(
+                left,
+                right,
+                rel_tol=rel_tol,
+                abs_tol=abs_tol,
+            )
         if operator == "!=":
-            return not math.isclose(left, right, rel_tol=1e-3)
+            rel_tol = _finite_float(condition.get("rel_tol", 1e-9))
+            abs_tol = _finite_float(condition.get("abs_tol", 1e-6))
+            if rel_tol is None or abs_tol is None or rel_tol < 0 or abs_tol < 0:
+                return False
+            return not math.isclose(
+                left,
+                right,
+                rel_tol=rel_tol,
+                abs_tol=abs_tol,
+            )
         if operator == "BETWEEN":
-            upper = float(values["condition"]["rhs_upper_value"])
+            upper = _finite_float(condition.get("rhs_upper_value"))
+            if upper is None:
+                return False
             return min(right, upper) <= left <= max(right, upper)
         if operator == "OUTSIDE":
-            upper = float(values["condition"]["rhs_upper_value"])
+            upper = _finite_float(condition.get("rhs_upper_value"))
+            if upper is None:
+                return False
             return left < min(right, upper) or left > max(right, upper)
-        history = values.get("lhs_history", [])
-        if operator == "RISING":
-            return (
-                len(history) > 1
-                and all(math.isfinite(float(value)) for value in history)
-                and all(a < b for a, b in zip(history, history[1:]))
-            )
-        if operator == "FALLING":
-            return (
-                len(history) > 1
-                and all(math.isfinite(float(value)) for value in history)
-                and all(a > b for a, b in zip(history, history[1:]))
-            )
         return False
     return evaluate
 
 
+def _finite_number(value: Any) -> bool:
+    return _finite_float(value) is not None
+
+
+def _finite_float(value: Any) -> float | None:
+    try:
+        converted = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return converted if math.isfinite(converted) else None
+
+
 for _name, _operator_aliases, _rhs in (
-    ("CROSSES_ABOVE", ("Crosses Above",), ("indicator",)),
-    ("CROSSES_BELOW", ("Crosses Below",), ("indicator",)),
+    ("CROSSES_ABOVE", ("Crosses Above",), ("value", "indicator")),
+    ("CROSSES_BELOW", ("Crosses Below",), ("value", "indicator")),
     (">", ("ABOVE", "GREATER_THAN", "IS_GREATER_THAN", "IS ABOVE (>)"), ("value", "indicator")),
     ("<", ("BELOW", "LESS_THAN", "IS_LESS_THAN", "IS BELOW (<)"), ("value", "indicator")),
     (">=", ("GREATER_OR_EQUAL", "GREATER_EQUAL", "IS_GREATER_THAN_OR_EQUAL"), ("value", "indicator")),
     ("<=", ("LESS_OR_EQUAL", "LESS_EQUAL", "IS_LESS_THAN_OR_EQUAL"), ("value", "indicator")),
     ("==", ("=", "EQUALS", "IS_EQUAL_TO"), ("value", "indicator")),
     ("!=", ("<>", "NOT_EQUAL", "IS_NOT_EQUAL_TO"), ("value", "indicator")),
-    ("RISING", ("INCREASING",), ("value",)),
-    ("FALLING", ("DECREASING",), ("value",)),
+    ("RISING", ("INCREASING",), ()),
+    ("FALLING", ("DECREASING",), ()),
     ("BETWEEN", (), ("value",)),
     ("OUTSIDE", ("OUTSIDE_RANGE",), ("value",)),
+    ("IS_TRUE", ("TRUE", "IS TRUE"), ()),
+    ("IS_FALSE", ("FALSE", "IS FALSE"), ()),
 ):
     register_condition_operator(_name, _operator_aliases, _rhs, _compare(_name))
 
-for _name, _schema in {
+_strategy_schemas: dict[str, dict[str, Any]] = {
     "id": {"type": "string"},
     "name": {"type": "string"},
     "description": {"type": "string"},
@@ -206,13 +288,14 @@ for _name, _schema in {
     "cases": {"type": "array", "minItems": 1},
     "indicator_config": {"type": "array", "items": {"type": "object"}},
     "strategy_metadata": {"type": "object"},
-}.items():
+}
+for _name, _schema in _strategy_schemas.items():
     register_strategy_field(_name, _schema)
 
 for _name in (
     "id", "lhs", "indicator", "op", "operator", "rhs_type", "rhs_value", "value",
     "rhs_indicator", "rhs_upper_value", "lhs_offset", "rhs_offset", "lookback", "join",
-    "conditions", "children",
+    "conditions", "children", "strict", "rel_tol", "abs_tol",
 ):
     register_condition_field(_name)
 
@@ -223,7 +306,7 @@ for _name in (
 ):
     register_leg_field(_name)
 
-for _name, _schema in {
+_case_schemas: dict[str, dict[str, Any]] = {
     "case_id": {"type": "integer"},
     "name": {"type": "string"},
     "entry_when": {"type": "array"},
@@ -235,7 +318,8 @@ for _name, _schema in {
     "tp_type": {"type": "string", "enum": ["pct", "pts"]},
     "take_profit_pct": {"type": "number"},
     "take_profit_pts": {"type": "number"},
-}.items():
+}
+for _name, _schema in _case_schemas.items():
     register_case_field(_name, _schema)
 
 for _name in (

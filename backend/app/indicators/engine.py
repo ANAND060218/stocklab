@@ -9,17 +9,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import numpy as np
 import pandas as pd
 
+from .price_action import price_action_output_names, price_action_outputs
 from .registry import (
     DEFAULT_INDICATORS,
     INDICATOR_DEFAULTS,
-    INDICATOR_PRESETS,
     INDICATOR_TYPES,
     PARAMETER_SCHEMAS,
     PRICE_SOURCES,
     VALIDATION_RULES,
 )
-from .price_action import price_action_output_names, price_action_outputs
-
 
 PRICE_ACTION_TYPES = {
     "PIVOT_POINTS", "CPR", "PREVIOUS_LEVELS", "OPENING_RANGE", "FIBONACCI",
@@ -57,7 +55,7 @@ def normalize_indicator_settings(settings: Any) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for item in settings:
         if not isinstance(item, dict):
-            raise ValueError("Each indicator configuration must be an object.")
+            raise TypeError("Each indicator configuration must be an object.")
         item = dict(item)
         parameters = item.get("parameters")
         if parameters is not None:
@@ -92,14 +90,12 @@ def normalize_indicator_settings(settings: Any) -> list[dict[str, Any]]:
         for name, (minimum, maximum) in schema.items():
             default = _parameter_default(kind, name)
             value = _finite_number(item.get(name, default), f"{kind} {name}", minimum, maximum)
-            if name in {"period", "tenkan", "kijun", "senkou", "displacement", "fast", "slow", "signal",
-                        "rsi_period", "stoch_period", "k_smooth", "d_smooth", "long", "short", "medium"}:
-                if not value.is_integer():
-                    raise ValueError(f"{kind} {name} must be an integer.")
-                entry[name] = int(value)
-            elif name in {
-                "minutes", "left_bars", "right_bars", "atr_period", "min_separation",
-                "lookback", "base_bars",
+            if name in {
+                "period", "tenkan", "kijun", "senkou", "displacement", "fast",
+                "slow", "signal", "rsi_period", "stoch_period", "k_smooth",
+                "d_smooth", "long", "short", "medium", "minutes", "left_bars",
+                "right_bars", "atr_period", "min_separation", "lookback",
+                "base_bars",
             }:
                 if not value.is_integer():
                     raise ValueError(f"{kind} {name} must be an integer.")
@@ -175,12 +171,14 @@ def normalize_indicator_settings(settings: Any) -> list[dict[str, Any]]:
             if oversold >= overbought:
                 raise ValueError("MFI thresholds must satisfy oversold < overbought.")
             entry.update({"oversold": oversold, "overbought": overbought})
-        if kind == "VOLUME_PROFILE":
-            if entry["profile_mode"] == "FIXED_RANGE":
-                if not entry["range_start"] or not entry["range_end"]:
-                    raise ValueError("Fixed-range volume profiles require range_start and range_end.")
-                if pd.Timestamp(entry["range_start"]) >= pd.Timestamp(entry["range_end"]):
-                    raise ValueError("Volume profile range_start must be earlier than range_end.")
+        if (
+            kind == "VOLUME_PROFILE"
+            and entry["profile_mode"] == "FIXED_RANGE"
+        ):
+            if not entry["range_start"] or not entry["range_end"]:
+                raise ValueError("Fixed-range volume profiles require range_start and range_end.")
+            if pd.Timestamp(entry["range_start"]) >= pd.Timestamp(entry["range_end"]):
+                raise ValueError("Volume profile range_start must be earlier than range_end.")
         if kind == "STRUCTURE_EVENTS" and entry["tolerance_type"] == "PERCENT" and entry["tolerance"] > 100:
             raise ValueError("STRUCTURE_EVENTS percentage tolerance must not exceed 100.")
         if kind == "BOLLINGER":
@@ -337,7 +335,13 @@ def indicator_output_labels(config: dict[str, Any]) -> list[str]:
         return [f"{indicator_label(config)} {name}" for name in ("Tenkan", "Kijun", "Senkou A", "Senkou B", "Chikou")]
     if kind == "CHANDELIER":
         return [f"{indicator_label(config)} {name}" for name in ("Long", "Short", "Direction")]
-    if kind in {"SUPERTREND", "PSAR"}:
+    if kind == "SUPERTREND":
+        return [
+            indicator_label(config),
+            f"{indicator_label(config)} Direction",
+            f"{indicator_label(config)} Direction (Pine)",
+        ]
+    if kind == "PSAR":
         direction = "Direction"
         return [indicator_label(config), f"{indicator_label(config)} {direction}"]
     return [indicator_label(config)]
@@ -384,6 +388,58 @@ def indicator_aliases(config: dict[str, Any]) -> dict[str, str]:
         direction_label = f"{label} Direction"
         aliases[direction_label] = direction_label
         aliases["Supertrend Direction"] = direction_label
+        aliases[f"{label} Direction (Pine)"] = f"{label} Direction (Pine)"
+        aliases["Supertrend Direction (Pine)"] = f"{label} Direction (Pine)"
+    return aliases
+
+
+def assert_open_time_index(frame: pd.DataFrame) -> None:
+    """Require candle timestamps to be timezone-aware, unique, and open-time based."""
+    if not isinstance(frame.index, pd.DatetimeIndex) or frame.index.tz is None:
+        raise ValueError("Candle index must be a timezone-aware DatetimeIndex.")
+    if frame.index.has_duplicates or not frame.index.is_monotonic_increasing:
+        raise ValueError("Candle index must be strictly increasing and contain no duplicates.")
+    convention = frame.attrs.get("candle_index_convention")
+    if convention is not None and convention != "open_time":
+        raise ValueError("Candle index must use open_time convention.")
+
+
+def normalize_candle_index(
+    frame: pd.DataFrame,
+    *,
+    convention: str,
+    timeframe: str | None = None,
+) -> pd.DataFrame:
+    """Normalize documented close-time candle labels to the open-time contract."""
+    if convention not in {"open_time", "close_time"}:
+        raise ValueError("Candle index convention must be 'open_time' or 'close_time'.")
+    if not isinstance(frame.index, pd.DatetimeIndex) or frame.index.tz is None:
+        raise ValueError("Candle index must be a timezone-aware DatetimeIndex.")
+    if frame.index.has_duplicates or not frame.index.is_monotonic_increasing:
+        raise ValueError("Candle index must be strictly increasing and contain no duplicates.")
+    result = frame.copy()
+    if convention == "close_time":
+        selected_timeframe = timeframe or frame.attrs.get("timeframe")
+        if selected_timeframe not in INDICATOR_TIMEFRAMES:
+            raise ValueError("A supported timeframe is required to normalize close-time candles.")
+        result.index = result.index - pd.Timedelta(
+            minutes=INDICATOR_TIMEFRAMES[selected_timeframe]
+        )
+    result.attrs = dict(frame.attrs)
+    result.attrs["candle_index_convention"] = "open_time"
+    assert_open_time_index(result)
+    return result
+
+
+def legacy_aliases() -> dict[str, str]:
+    """Return normalized names explicitly accepted by the legacy strategy evaluator."""
+    aliases: dict[str, str] = {}
+    for config in normalize_indicator_settings(DEFAULT_INDICATORS):
+        for alias, column in indicator_aliases(config).items():
+            key = re.sub(r"[^a-z0-9]+", "", alias.casefold())
+            if key:
+                aliases[key] = column
+    aliases["ema9"] = "EMA 9 (Fast)"
     return aliases
 
 
@@ -404,7 +460,11 @@ def _source(df: pd.DataFrame, name: str) -> pd.Series:
     return close
 
 
-def _ema(values: pd.Series, period: int) -> pd.Series:
+def _ema(
+    values: pd.Series,
+    period: int,
+    initial_value: float | None = None,
+) -> pd.Series:
     result = pd.Series(np.nan, index=values.index, dtype=float)
     valid = values.notna().to_numpy()
     data = values.to_numpy(dtype=float)
@@ -416,7 +476,14 @@ def _ema(values: pd.Series, period: int) -> pd.Series:
         end = start
         while end < len(data) and valid[end]:
             end += 1
-        if end - start >= period:
+        if initial_value is not None and start == 0:
+            seed_idx = start
+            ema_value = alpha * data[seed_idx] + (1 - alpha) * initial_value
+            result.iloc[seed_idx] = ema_value
+            for idx in range(seed_idx + 1, end):
+                ema_value = alpha * data[idx] + (1 - alpha) * ema_value
+                result.iloc[idx] = ema_value
+        elif end - start >= period:
             seed_idx = start + period - 1
             ema_value = float(np.mean(data[start:seed_idx + 1]))
             result.iloc[seed_idx] = ema_value
@@ -427,7 +494,11 @@ def _ema(values: pd.Series, period: int) -> pd.Series:
     return result
 
 
-def _rma(values: pd.Series, period: int) -> pd.Series:
+def _rma(
+    values: pd.Series,
+    period: int,
+    initial_value: float | None = None,
+) -> pd.Series:
     result = pd.Series(np.nan, index=values.index, dtype=float)
     data = values.to_numpy(dtype=float)
     valid = values.notna().to_numpy()
@@ -438,7 +509,14 @@ def _rma(values: pd.Series, period: int) -> pd.Series:
         end = start
         while end < len(data) and valid[end]:
             end += 1
-        if end - start >= period:
+        if initial_value is not None and start == 0:
+            seed_idx = start
+            rma_value = (initial_value * (period - 1) + data[seed_idx]) / period
+            result.iloc[seed_idx] = rma_value
+            for idx in range(seed_idx + 1, end):
+                rma_value = (rma_value * (period - 1) + data[idx]) / period
+                result.iloc[idx] = rma_value
+        elif end - start >= period:
             seed_idx = start + period - 1
             rma_value = float(np.mean(data[start:seed_idx + 1]))
             result.iloc[seed_idx] = rma_value
@@ -499,41 +577,43 @@ def _true_range(df: pd.DataFrame) -> pd.Series:
 
 
 def _supertrend(df: pd.DataFrame, period: int, multiplier: float) -> tuple[pd.Series, pd.Series]:
-    hl2 = (df["high"] + df["low"]) / 2
-    atr = _rma(_true_range(df), period)
+    high = pd.to_numeric(df["high"], errors="coerce").to_numpy(dtype=float)
+    low = pd.to_numeric(df["low"], errors="coerce").to_numpy(dtype=float)
+    close = pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float)
+    hl2 = (high + low) / 2
+    atr = _rma(_true_range(df), period).to_numpy(dtype=float)
     basic_upper = hl2 + multiplier * atr
     basic_lower = hl2 - multiplier * atr
-    final_upper = pd.Series(np.nan, index=df.index, dtype=float)
-    final_lower = pd.Series(np.nan, index=df.index, dtype=float)
-    line = pd.Series(np.nan, index=df.index, dtype=float)
-    direction = pd.Series(np.nan, index=df.index, dtype=float)
-    close = pd.to_numeric(df["close"], errors="coerce")
+    final_upper = np.full(len(df), np.nan, dtype=float)
+    final_lower = np.full(len(df), np.nan, dtype=float)
+    line = np.full(len(df), np.nan, dtype=float)
+    direction = np.full(len(df), np.nan, dtype=float)
     for i in range(len(df)):
-        if pd.isna(atr.iloc[i]) or pd.isna(close.iloc[i]):
+        if np.isnan(atr[i]) or np.isnan(close[i]):
             continue
-        if i == 0 or pd.isna(final_upper.iloc[i - 1]):
-            final_upper.iloc[i] = basic_upper.iloc[i]
-            final_lower.iloc[i] = basic_lower.iloc[i]
-            direction.iloc[i] = 1
-            line.iloc[i] = final_lower.iloc[i]
+        if i == 0 or np.isnan(final_upper[i - 1]):
+            final_upper[i] = basic_upper[i]
+            final_lower[i] = basic_lower[i]
+            direction[i] = 1
+            line[i] = final_lower[i]
             continue
-        final_upper.iloc[i] = (
-            basic_upper.iloc[i]
-            if basic_upper.iloc[i] < final_upper.iloc[i - 1] or close.iloc[i - 1] > final_upper.iloc[i - 1]
-            else final_upper.iloc[i - 1]
+        final_upper[i] = (
+            basic_upper[i]
+            if basic_upper[i] < final_upper[i - 1] or close[i - 1] > final_upper[i - 1]
+            else final_upper[i - 1]
         )
-        final_lower.iloc[i] = (
-            basic_lower.iloc[i]
-            if basic_lower.iloc[i] > final_lower.iloc[i - 1] or close.iloc[i - 1] < final_lower.iloc[i - 1]
-            else final_lower.iloc[i - 1]
+        final_lower[i] = (
+            basic_lower[i]
+            if basic_lower[i] > final_lower[i - 1] or close[i - 1] < final_lower[i - 1]
+            else final_lower[i - 1]
         )
-        direction.iloc[i] = (
-            -1 if close.iloc[i] <= final_lower.iloc[i] else 1
-        ) if direction.iloc[i - 1] == 1 else (
-            1 if close.iloc[i] >= final_upper.iloc[i] else -1
+        direction[i] = (
+            -1 if close[i] <= final_lower[i] else 1
+        ) if direction[i - 1] == 1 else (
+            1 if close[i] >= final_upper[i] else -1
         )
-        line.iloc[i] = final_lower.iloc[i] if direction.iloc[i] == 1 else final_upper.iloc[i]
-    return line, direction
+        line[i] = final_lower[i] if direction[i] == 1 else final_upper[i]
+    return pd.Series(line, index=df.index), pd.Series(direction, index=df.index)
 
 
 def _adx(df: pd.DataFrame, period: int) -> tuple[pd.Series, pd.Series, pd.Series]:
@@ -554,12 +634,12 @@ def _adx(df: pd.DataFrame, period: int) -> tuple[pd.Series, pd.Series, pd.Series
 
 
 def _psar(df: pd.DataFrame, step: float, max_step: float) -> tuple[pd.Series, pd.Series]:
-    high = pd.to_numeric(df["high"], errors="coerce")
-    low = pd.to_numeric(df["low"], errors="coerce")
-    close = pd.to_numeric(df["close"], errors="coerce")
-    sar = pd.Series(np.nan, index=df.index, dtype=float)
-    direction = pd.Series(np.nan, index=df.index, dtype=float)
-    valid = (high.notna() & low.notna() & close.notna()).to_numpy()
+    high = pd.to_numeric(df["high"], errors="coerce").to_numpy(dtype=float)
+    low = pd.to_numeric(df["low"], errors="coerce").to_numpy(dtype=float)
+    close = pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float)
+    sar = np.full(len(df), np.nan, dtype=float)
+    direction = np.full(len(df), np.nan, dtype=float)
+    valid = np.isfinite(high) & np.isfinite(low) & np.isfinite(close)
     segment_start = None
     segments: list[tuple[int, int]] = []
     for i, is_valid in enumerate(valid):
@@ -574,37 +654,37 @@ def _psar(df: pd.DataFrame, step: float, max_step: float) -> tuple[pd.Series, pd
     for start, end in segments:
         if end - start < 2:
             continue
-        bull = close.iloc[start + 1] >= close.iloc[start]
-        sar.iloc[start + 1] = (
-            min(low.iloc[start], low.iloc[start + 1])
+        bull = close[start + 1] >= close[start]
+        sar[start + 1] = (
+            min(low[start], low[start + 1])
             if bull
-            else max(high.iloc[start], high.iloc[start + 1])
+            else max(high[start], high[start + 1])
         )
-        ep = max(high.iloc[start], high.iloc[start + 1]) if bull else min(low.iloc[start], low.iloc[start + 1])
+        ep = max(high[start], high[start + 1]) if bull else min(low[start], low[start + 1])
         af = step
-        direction.iloc[start + 1] = 1 if bull else -1
+        direction[start + 1] = 1 if bull else -1
         for i in range(start + 2, end):
-            candidate = sar.iloc[i - 1] + af * (ep - sar.iloc[i - 1])
+            candidate = sar[i - 1] + af * (ep - sar[i - 1])
             if bull:
-                candidate = min(candidate, low.iloc[i - 1], low.iloc[i - 2])
-                if low.iloc[i] < candidate:
-                    candidate, bull, ep, af = ep, False, low.iloc[i], step
-                elif high.iloc[i] > ep:
-                    ep, af = high.iloc[i], min(max_step, af + step)
+                candidate = min(candidate, low[i - 1], low[i - 2])
+                if low[i] < candidate:
+                    candidate, bull, ep, af = ep, False, low[i], step
+                elif high[i] > ep:
+                    ep, af = high[i], min(max_step, af + step)
             else:
-                candidate = max(candidate, high.iloc[i - 1], high.iloc[i - 2])
-                if high.iloc[i] > candidate:
-                    candidate, bull, ep, af = ep, True, high.iloc[i], step
-                elif low.iloc[i] < ep:
-                    ep, af = low.iloc[i], min(max_step, af + step)
-            sar.iloc[i] = candidate
-            direction.iloc[i] = 1 if bull else -1
-    return sar, direction
+                candidate = max(candidate, high[i - 1], high[i - 2])
+                if high[i] > candidate:
+                    candidate, bull, ep, af = ep, True, high[i], step
+                elif low[i] < ep:
+                    ep, af = low[i], min(max_step, af + step)
+            sar[i] = candidate
+            direction[i] = 1 if bull else -1
+    return pd.Series(sar, index=df.index), pd.Series(direction, index=df.index)
 
 
 def _aroon(values_high: pd.Series, values_low: pd.Series, period: int) -> tuple[pd.Series, pd.Series, pd.Series]:
     def since_extreme(window: np.ndarray, maximum: bool) -> float:
-        target = np.nanmax(window) if maximum else np.nanmin(window)
+        target: float = np.nanmax(window) if maximum else np.nanmin(window)
         positions = np.flatnonzero(window == target)
         bars_ago = len(window) - 1 - int(positions[-1])
         return 100 * (period - bars_ago) / period
@@ -672,7 +752,7 @@ def _relative_volume(volume: pd.Series, index: pd.Index, period: int) -> pd.Seri
         return volume / prior_average.replace(0, np.nan)
 
     slots = pd.Series(index.strftime("%H:%M:%S"), index=index)
-    for _, positions in slots.groupby(slots, sort=False).groups.items():
+    for positions in slots.groupby(slots, sort=False).groups.values():
         slot_volume = volume.loc[positions]
         prior_average = slot_volume.shift(1).rolling(period, min_periods=period).mean()
         baseline.loc[positions] = prior_average
@@ -767,12 +847,77 @@ def _volume_profile_levels(
     return poc, vah, val, snapshot
 
 
+def _base_candle_minutes(df: pd.DataFrame) -> int:
+    timeframe = df.attrs.get("timeframe")
+    if timeframe in INDICATOR_TIMEFRAMES:
+        return INDICATOR_TIMEFRAMES[timeframe]
+    if not isinstance(df.index, pd.DatetimeIndex) or len(df.index) < 2:
+        raise ValueError("A base timeframe or at least two candle timestamps is required.")
+    differences = df.index.to_series().diff().dropna().dt.total_seconds() / 60
+    positive = differences[differences > 0]
+    if positive.empty:
+        raise ValueError("Cannot infer the base candle timeframe.")
+    return max(1, round(float(positive.median())))
+
+
+def _resample_candles(df: pd.DataFrame, timeframe: str, base_minutes: int) -> pd.DataFrame:
+    target_minutes = INDICATOR_TIMEFRAMES[timeframe]
+    if target_minutes % base_minutes:
+        raise ValueError("Higher timeframe must be a whole multiple of the base timeframe.")
+    if not isinstance(df.index, pd.DatetimeIndex) or df.index.tz is None:
+        raise ValueError("Higher-timeframe indicators require a timezone-aware candle index.")
+    aggregation: dict[str, str] = {}
+    for column in df.columns:
+        if column == "indicator_volume_available":
+            aggregation[column] = "all"
+        elif column in {"open", "futures_open"}:
+            aggregation[column] = "first"
+        elif column in {"high", "futures_high"}:
+            aggregation[column] = "max"
+        elif column in {"low", "futures_low"}:
+            aggregation[column] = "min"
+        elif column in {"close", "futures_close"}:
+            aggregation[column] = "last"
+        elif "volume" in column:
+            aggregation[column] = "sum"
+        else:
+            aggregation[column] = "last"
+    if timeframe == "1d":
+        result = df.groupby(df.index.normalize(), sort=True).agg(aggregation)
+    else:
+        rule = f"{target_minutes}min"
+        resampler = df.resample(
+            rule,
+            origin=df.index[0],
+            label="left",
+            closed="left",
+        )
+        result = resampler.agg(aggregation)
+        observed = resampler["close"].count()
+        expected = target_minutes // base_minutes
+        result = result.loc[observed.eq(expected)]
+    result.attrs = dict(df.attrs)
+    result.attrs["timeframe"] = timeframe
+    result.attrs["candle_index_convention"] = "open_time"
+    return result
+
+
 def calculate_indicator_series(
     df: pd.DataFrame,
     settings: Any = None,
     include_defaults: bool = True,
     profile_snapshots: dict[str, dict[str, Any]] | None = None,
+    *,
+    _history: pd.DataFrame | None = None,
+    _initial_state: dict[str, float] | None = None,
 ) -> dict[str, pd.Series]:
+    requested_index = df.index
+    requested_frame = df
+    if _history is not None and not _history.empty:
+        combined = pd.concat([_history, df])
+        combined = combined.loc[~combined.index.duplicated(keep="last")].sort_index()
+        combined.attrs = dict(df.attrs)
+        df = combined
     configured = normalize_indicator_settings(settings)
     if include_defaults:
         configured = normalize_indicator_settings(DEFAULT_INDICATORS) + configured
@@ -790,6 +935,23 @@ def calculate_indicator_series(
                 df["futures_volume"] = pd.to_numeric(
                     df["futures_volume"], errors="coerce"
                 ).where(available)
+
+    base_minutes = _base_candle_minutes(df) if any(
+        item.get("timeframe") for item in configured
+    ) else None
+    higher_timeframe_settings: dict[str, list[dict[str, Any]]] = {}
+    base_configured: list[dict[str, Any]] = []
+    for item in configured:
+        timeframe = item.get("timeframe")
+        if (
+            timeframe
+            and base_minutes is not None
+            and INDICATOR_TIMEFRAMES[timeframe] > base_minutes
+        ):
+            higher_timeframe_settings.setdefault(timeframe, []).append(item)
+        else:
+            base_configured.append(item)
+    configured = base_configured
 
     output: dict[str, pd.Series] = {}
     close = pd.to_numeric(df["close"], errors="coerce")
@@ -812,6 +974,32 @@ def calculate_indicator_series(
             if kind == "TEMA":
                 second = _ema(first, period)
                 value = 3 * first - 3 * second + _ema(second, period)
+            if _initial_state is not None:
+                incremental_source = _source(requested_frame, item["price_source"])
+                first_seed = _initial_state.get(f"{item['id']}:ema")
+                second_seed = _initial_state.get(f"{item['id']}:ema_second")
+                third_seed = _initial_state.get(f"{item['id']}:ema_third")
+                has_seeds = first_seed is not None and (
+                    kind == "EMA"
+                    or second_seed is not None
+                    and (kind != "TEMA" or third_seed is not None)
+                )
+                if has_seeds:
+                    incremental_first = _ema(incremental_source, period, first_seed)
+                    if kind == "EMA":
+                        incremental_value = incremental_first
+                    elif kind == "DEMA":
+                        incremental_second = _ema(incremental_first, period, second_seed)
+                        incremental_value = 2 * incremental_first - incremental_second
+                    else:
+                        incremental_second = _ema(incremental_first, period, second_seed)
+                        incremental_third = _ema(incremental_second, period, third_seed)
+                        incremental_value = (
+                            3 * incremental_first
+                            - 3 * incremental_second
+                            + incremental_third
+                        )
+                    value.loc[requested_index] = incremental_value
             output[indicator_label(item)] = value
         elif kind == "SMA":
             output[indicator_label(item)] = source.rolling(period, min_periods=period).mean()
@@ -836,18 +1024,98 @@ def calculate_indicator_series(
             value = value.mask((loss == 0) & (gain > 0), 100)
             value = value.mask((gain == 0) & (loss > 0), 0)
             value = value.mask((loss == 0) & (gain == 0), 50)
+            if _initial_state is not None and all(
+                _initial_state.get(f"{item['id']}:{name}") is not None
+                for name in ("rsi_gain", "rsi_loss", "previous_close")
+            ) and np.isfinite(_initial_state[f"{item['id']}:previous_close"]):
+                incremental_source = _source(requested_frame, item["price_source"])
+                incremental_delta = incremental_source.diff()
+                previous_close = _initial_state.get(f"{item['id']}:previous_close")
+                if len(incremental_delta) and previous_close is not None:
+                    incremental_delta.iloc[0] = incremental_source.iloc[0] - previous_close
+                incremental_gain = _rma(
+                    incremental_delta.clip(lower=0),
+                    period,
+                    _initial_state.get(f"{item['id']}:rsi_gain"),
+                )
+                incremental_loss = _rma(
+                    (-incremental_delta).clip(lower=0),
+                    period,
+                    _initial_state.get(f"{item['id']}:rsi_loss"),
+                )
+                incremental_relative = incremental_gain / incremental_loss.replace(0, np.nan)
+                incremental_value = 100 - 100 / (1 + incremental_relative)
+                incremental_value = incremental_value.mask(
+                    (incremental_loss == 0) & (incremental_gain > 0),
+                    100,
+                )
+                incremental_value = incremental_value.mask(
+                    (incremental_gain == 0) & (incremental_loss > 0),
+                    0,
+                )
+                incremental_value = incremental_value.mask(
+                    (incremental_loss == 0) & (incremental_gain == 0),
+                    50,
+                )
+                value.loc[requested_index] = incremental_value
             output[indicator_label(item)] = value
         elif kind == "ATR":
-            output[indicator_label(item)] = _rma(_true_range(df), period)
+            value = _rma(_true_range(df), period)
+            if _initial_state is not None and all(
+                _initial_state.get(f"{item['id']}:{name}") is not None
+                for name in ("atr", "previous_close")
+            ) and np.isfinite(_initial_state[f"{item['id']}:previous_close"]):
+                incremental_true_range = _true_range(requested_frame)
+                previous_close = _initial_state.get(f"{item['id']}:previous_close")
+                if len(incremental_true_range) and previous_close is not None:
+                    first = requested_frame.iloc[0]
+                    first_high = float(first["high"])
+                    first_low = float(first["low"])
+                    incremental_true_range.iloc[0] = max(
+                        first_high - first_low,
+                        abs(first_high - previous_close),
+                        abs(first_low - previous_close),
+                    )
+                incremental_value = _rma(
+                    incremental_true_range,
+                    period,
+                    _initial_state.get(f"{item['id']}:atr"),
+                )
+                value.loc[requested_index] = incremental_value
+            output[indicator_label(item)] = value
         elif kind == "SUPERTREND":
             line, direction = _supertrend(df, period, item["multiplier"])
             output[indicator_label(item)] = line
             output[f"{indicator_label(item)} Direction"] = direction
+            output[f"{indicator_label(item)} Direction (Pine)"] = -direction
         elif kind == "MACD":
             fast = _ema(source, item["fast"])
             slow = _ema(source, item["slow"])
             line = fast - slow
             signal = _ema(line, item["signal"])
+            if _initial_state is not None and all(
+                _initial_state.get(f"{item['id']}:{name}") is not None
+                for name in ("macd_fast", "macd_slow", "macd_signal")
+            ):
+                incremental_source = _source(requested_frame, item["price_source"])
+                incremental_fast = _ema(
+                    incremental_source,
+                    item["fast"],
+                    _initial_state.get(f"{item['id']}:macd_fast"),
+                )
+                incremental_slow = _ema(
+                    incremental_source,
+                    item["slow"],
+                    _initial_state.get(f"{item['id']}:macd_slow"),
+                )
+                incremental_line = incremental_fast - incremental_slow
+                incremental_signal = _ema(
+                    incremental_line,
+                    item["signal"],
+                    _initial_state.get(f"{item['id']}:macd_signal"),
+                )
+                line.loc[requested_index] = incremental_line
+                signal.loc[requested_index] = incremental_signal
             output[indicator_label(item, "line")] = line
             output[indicator_label(item, "signal")] = signal
             output[indicator_label(item, "histogram")] = line - signal
@@ -1017,8 +1285,11 @@ def calculate_indicator_series(
             values = np.full(len(df), np.nan, dtype=float)
             state = 0.0
             previous_close = np.nan
+            close_values = close.to_numpy(dtype=float)
+            volume_values = volume.to_numpy(dtype=float)
             for i in range(len(df)):
-                current_close, current_volume = close.iloc[i], volume.iloc[i]
+                current_close = close_values[i]
+                current_volume = volume_values[i]
                 if not np.isfinite(current_close):
                     continue
                 if np.isfinite(current_volume) and current_volume >= 0 and np.isfinite(previous_close):
@@ -1095,11 +1366,12 @@ def calculate_indicator_series(
                       + low.rolling(item["tenkan"], min_periods=item["tenkan"]).min()) / 2
             kijun = (high.rolling(item["kijun"], min_periods=item["kijun"]).max()
                      + low.rolling(item["kijun"], min_periods=item["kijun"]).min()) / 2
-            senkou_a = (tenkan + kijun) / 2
+            senkou_a = ((tenkan + kijun) / 2).shift(item["displacement"])
             senkou_b = (high.rolling(item["senkou"], min_periods=item["senkou"]).max()
                         + low.rolling(item["senkou"], min_periods=item["senkou"]).min()) / 2
-            # Keep computation-time values here; chart displacement must never feed strategy decisions.
-            for name, values in zip(("Tenkan", "Kijun", "Senkou A", "Senkou B", "Chikou"), (tenkan, kijun, senkou_a, senkou_b, source)):
+            senkou_b = senkou_b.shift(item["displacement"])
+            chikou = source.shift(-item["displacement"])
+            for name, values in zip(("Tenkan", "Kijun", "Senkou A", "Senkou B", "Chikou"), (tenkan, kijun, senkou_a, senkou_b, chikou)):
                 output[f"{indicator_label(item)} {name}"] = values
         elif kind == "PSAR":
             value, direction = _psar(df, item["step"], item["max_step"])
@@ -1121,17 +1393,25 @@ def calculate_indicator_series(
             atr = _rma(_true_range(df), period)
             long_exit = high.rolling(period, min_periods=period).max() - item["multiplier"] * atr
             short_exit = low.rolling(period, min_periods=period).min() + item["multiplier"] * atr
-            direction = pd.Series(np.nan, index=df.index, dtype=float)
+            direction_values = np.full(len(df), np.nan, dtype=float)
             current_direction = np.nan
+            close_values = close.to_numpy(dtype=float)
+            long_values = long_exit.to_numpy(dtype=float)
+            short_values = short_exit.to_numpy(dtype=float)
             for i in range(len(df)):
-                if pd.isna(close.iloc[i]) or pd.isna(long_exit.iloc[i]) or pd.isna(short_exit.iloc[i]):
+                if (
+                    np.isnan(close_values[i])
+                    or np.isnan(long_values[i])
+                    or np.isnan(short_values[i])
+                ):
                     current_direction = np.nan
                     continue
-                if close.iloc[i] > long_exit.iloc[i]:
+                if close_values[i] > long_values[i]:
                     current_direction = 1
-                elif close.iloc[i] < short_exit.iloc[i]:
+                elif close_values[i] < short_values[i]:
                     current_direction = -1
-                direction.iloc[i] = current_direction
+                direction_values[i] = current_direction
+            direction = pd.Series(direction_values, index=df.index)
             label = indicator_label(item)
             output[f"{label} Long"] = long_exit
             output[f"{label} Short"] = short_exit
@@ -1141,7 +1421,7 @@ def calculate_indicator_series(
 
     bases = list(output.items())
     for name, values in bases:
-        if name.endswith(" Direction") or name.endswith(" Bullish") or name.endswith(" Bearish"):
+        if name.endswith((" Direction", " Bullish", " Bearish")):
             continue
         output[f"{name} Slope"] = values.diff()
         prior = values.shift(1)
@@ -1174,7 +1454,48 @@ def calculate_indicator_series(
         if name.endswith(" Direction"):
             output[f"{name[:-10]} Bullish"] = values.eq(1).where(values.notna()).astype(float)
             output[f"{name[:-10]} Bearish"] = values.eq(-1).where(values.notna()).astype(float)
-    return output
+
+    for timeframe, settings_for_timeframe in higher_timeframe_settings.items():
+        assert base_minutes is not None
+        higher_frame = _resample_candles(df, timeframe, base_minutes)
+        higher_settings = [
+            {key: value for key, value in item.items() if key != "timeframe"}
+            for item in settings_for_timeframe
+        ]
+        higher_values = calculate_indicator_series(
+            higher_frame,
+            higher_settings,
+            include_defaults=False,
+            profile_snapshots=profile_snapshots,
+        )
+        if timeframe == "1d":
+            close_index_values = []
+            for day in higher_frame.index:
+                day_positions = np.flatnonzero(df.index.normalize() == day)
+                if len(day_positions) == 0:
+                    close_index_values.append(pd.NaT)
+                    continue
+                last_position = int(day_positions[-1])
+                close_position = last_position + 1
+                close_index_values.append(
+                    df.index[close_position]
+                    if close_position < len(df.index)
+                    else pd.NaT
+                )
+            close_index = pd.DatetimeIndex(close_index_values)
+        else:
+            close_index = higher_frame.index + pd.Timedelta(
+                minutes=INDICATOR_TIMEFRAMES[timeframe]
+            )
+        for name, values in higher_values.items():
+            aligned = values.copy()
+            aligned.index = close_index
+            aligned = aligned.loc[~aligned.index.isna()]
+            output[f"{name} [{timeframe}]"] = aligned.reindex(df.index)
+    return {
+        name: values.reindex(requested_index)
+        for name, values in output.items()
+    }
 
 
 def indicator_registry() -> dict[str, dict[str, Any]]:
@@ -1350,8 +1671,10 @@ def indicator_data_status(
             status, source, note = (
                 "not_requested",
                 "Not fetched",
-                "No index futures candles were requested because the strategy conditions "
-                "do not depend on volume; volume-based chart values are unavailable in this run.",
+                (
+                    "No index futures candles were requested because the strategy conditions "
+                    "do not depend on volume; volume-based chart values are unavailable in this run."
+                ),
             )
         elif (
             kind in volume_dependent_types
@@ -1391,12 +1714,282 @@ class IndicatorCalculator:
         self.settings = normalize_indicator_settings(settings)
         self._candles = pd.DataFrame()
         self._values: dict[str, pd.Series] = {}
+        self._state: dict[str, float] = {}
+
+    def _history_size(self) -> int:
+        parameter_names = {
+            "period", "tenkan", "kijun", "senkou", "displacement", "fast",
+            "slow", "signal", "rsi_period", "stoch_period", "k_smooth",
+            "d_smooth", "long", "short", "medium", "minutes", "lookback",
+        }
+        return max(
+            2,
+            max(
+                (
+                    int(value)
+                    for item in self.settings
+                    for name, value in item.items()
+                    if name in parameter_names and isinstance(value, int)
+                ),
+                default=1,
+            ) + 2,
+        )
+
+    @staticmethod
+    def _last_finite(series: pd.Series) -> float | None:
+        if series.empty or pd.isna(series.iloc[-1]):
+            return None
+        value = float(series.iloc[-1])
+        return value if np.isfinite(value) else None
+
+    def _store_state_value(self, key: str, series: pd.Series) -> None:
+        value = self._last_finite(series)
+        if value is None:
+            self._state.pop(key, None)
+        else:
+            self._state[key] = value
+
+    def _refresh_state(self) -> None:
+        self._state = {}
+        if self._candles.empty:
+            return
+        for item in self.settings:
+            if not item["enabled"]:
+                continue
+            item_id = item["id"]
+            source = _source(self._candles, item["price_source"])
+            self._state[f"{item_id}:previous_close"] = float(source.iloc[-1])
+            kind = item["type"]
+            period = item.get("period", 14)
+            if kind in {"EMA", "DEMA", "TEMA"}:
+                first = _ema(source, period)
+                first_value = self._last_finite(first)
+                if first_value is not None:
+                    self._state[f"{item_id}:ema"] = first_value
+                if kind in {"DEMA", "TEMA"}:
+                    second = _ema(first, period)
+                    second_value = self._last_finite(second)
+                    if second_value is not None:
+                        self._state[f"{item_id}:ema_second"] = second_value
+                    if kind == "TEMA":
+                        third_value = self._last_finite(_ema(second, period))
+                        if third_value is not None:
+                            self._state[f"{item_id}:ema_third"] = third_value
+            elif kind == "RSI":
+                delta = source.diff()
+                gain = _rma(delta.clip(lower=0), period)
+                loss = _rma((-delta).clip(lower=0), period)
+                gain_value = self._last_finite(gain)
+                loss_value = self._last_finite(loss)
+                if gain_value is not None:
+                    self._state[f"{item_id}:rsi_gain"] = gain_value
+                if loss_value is not None:
+                    self._state[f"{item_id}:rsi_loss"] = loss_value
+            elif kind == "ATR":
+                atr = self._last_finite(_rma(_true_range(self._candles), period))
+                if atr is not None:
+                    self._state[f"{item_id}:atr"] = atr
+            elif kind == "MACD":
+                fast = _ema(source, item["fast"])
+                slow = _ema(source, item["slow"])
+                signal = _ema(fast - slow, item["signal"])
+                for name, values in (
+                    ("macd_fast", fast),
+                    ("macd_slow", slow),
+                    ("macd_signal", signal),
+                ):
+                    value = self._last_finite(values)
+                    if value is not None:
+                        self._state[f"{item_id}:{name}"] = value
+
+    def _advance_state(self, candles: pd.DataFrame) -> None:
+        needs_refresh = False
+        for item in self.settings:
+            if not item["enabled"]:
+                continue
+            item_id = item["id"]
+            previous_close_key = f"{item_id}:previous_close"
+            previous_close = self._state.get(previous_close_key)
+            source = _source(candles, item["price_source"])
+            kind = item["type"]
+            period = item.get("period", 14)
+
+            if kind in {"EMA", "DEMA", "TEMA"}:
+                first_seed = self._state.get(f"{item_id}:ema")
+                if first_seed is None:
+                    needs_refresh = True
+                else:
+                    first = _ema(source, period, first_seed)
+                    self._store_state_value(f"{item_id}:ema", first)
+                    if kind in {"DEMA", "TEMA"}:
+                        second_seed = self._state.get(f"{item_id}:ema_second")
+                        if second_seed is None:
+                            needs_refresh = True
+                        else:
+                            second = _ema(first, period, second_seed)
+                            self._store_state_value(f"{item_id}:ema_second", second)
+                            if kind == "TEMA":
+                                third_seed = self._state.get(f"{item_id}:ema_third")
+                                if third_seed is None:
+                                    needs_refresh = True
+                                else:
+                                    self._store_state_value(
+                                        f"{item_id}:ema_third",
+                                        _ema(second, period, third_seed),
+                                    )
+            elif kind == "RSI":
+                gain_key = f"{item_id}:rsi_gain"
+                loss_key = f"{item_id}:rsi_loss"
+                if (
+                    self._state.get(gain_key) is None
+                    or self._state.get(loss_key) is None
+                    or previous_close is None
+                    or not np.isfinite(previous_close)
+                ):
+                    needs_refresh = True
+                else:
+                    delta = source.diff()
+                    if len(delta):
+                        delta.iloc[0] = source.iloc[0] - previous_close
+                    gain = _rma(delta.clip(lower=0), period, self._state[gain_key])
+                    loss = _rma((-delta).clip(lower=0), period, self._state[loss_key])
+                    self._store_state_value(gain_key, gain)
+                    self._store_state_value(loss_key, loss)
+            elif kind == "ATR":
+                atr_key = f"{item_id}:atr"
+                if (
+                    self._state.get(atr_key) is None
+                    or previous_close is None
+                    or not np.isfinite(previous_close)
+                ):
+                    needs_refresh = True
+                else:
+                    true_range = _true_range(candles)
+                    if len(true_range):
+                        first = candles.iloc[0]
+                        true_range.iloc[0] = max(
+                            float(first["high"]) - float(first["low"]),
+                            abs(float(first["high"]) - previous_close),
+                            abs(float(first["low"]) - previous_close),
+                        )
+                    atr = _rma(true_range, period, self._state[atr_key])
+                    self._store_state_value(atr_key, atr)
+            elif kind == "MACD":
+                fast_key = f"{item_id}:macd_fast"
+                slow_key = f"{item_id}:macd_slow"
+                signal_key = f"{item_id}:macd_signal"
+                seeds = (self._state.get(fast_key), self._state.get(slow_key), self._state.get(signal_key))
+                if any(value is None for value in seeds):
+                    needs_refresh = True
+                else:
+                    fast = _ema(source, item["fast"], seeds[0])
+                    slow = _ema(source, item["slow"], seeds[1])
+                    signal = _ema(fast - slow, item["signal"], seeds[2])
+                    for key, series in (
+                        (fast_key, fast),
+                        (slow_key, slow),
+                        (signal_key, signal),
+                    ):
+                        self._store_state_value(key, series)
+
+            if not source.empty:
+                self._state[previous_close_key] = float(source.iloc[-1])
+
+        if needs_refresh:
+            self._refresh_state()
 
     def update(self, candles: pd.DataFrame) -> dict[str, pd.Series]:
         if candles.empty:
             return {}
-        self._candles = pd.concat([self._candles, candles]).loc[lambda data: ~data.index.duplicated(keep="last")].sort_index()
-        self._values = calculate_indicator_series(self._candles, self.settings, include_defaults=False)
+        if len(candles) > 50:
+            for start in range(0, len(candles), 50):
+                self.update(candles.iloc[start:start + 50])
+            return self._values
+        if self._candles.empty:
+            self._candles = candles.copy()
+            self._values = calculate_indicator_series(
+                candles,
+                self.settings,
+                include_defaults=False,
+            )
+            self._refresh_state()
+            return self._values
+
+        new_candles = candles.loc[candles.index > self._candles.index[-1]]
+        overlapping_index = candles.index.intersection(self._candles.index)
+        shared_columns = self._candles.columns.intersection(candles.columns)
+        historical_change = (
+            set(self._candles.columns) != set(candles.columns)
+            or self._candles.attrs != candles.attrs
+        )
+        if not overlapping_index.empty and len(shared_columns):
+            historical_change = historical_change or not self._candles.loc[
+                overlapping_index, shared_columns
+            ].equals(candles.loc[overlapping_index, shared_columns])
+        if (
+            historical_change
+            or new_candles.empty
+            or not candles.index.is_monotonic_increasing
+        ):
+            self._candles = pd.concat([self._candles, candles])
+            self._candles = self._candles.loc[
+                ~self._candles.index.duplicated(keep="last")
+            ].sort_index()
+            self._values = calculate_indicator_series(
+                self._candles,
+                self.settings,
+                include_defaults=False,
+            )
+            self._refresh_state()
+            return self._values
+
+        history = self._candles.tail(self._history_size())
+        new_values = calculate_indicator_series(
+            new_candles,
+            self.settings,
+            include_defaults=False,
+            _history=history,
+            _initial_state=self._state,
+        )
+        derived_suffixes = (" Slope", " Change %", " Rising", " Falling")
+        for name, series in new_values.items():
+            suffix = next((item for item in derived_suffixes if name.endswith(item)), None)
+            if suffix is None or series.empty:
+                continue
+            base_name = name[:-len(suffix)]
+            previous_base = self._values.get(base_name)
+            current_base = new_values.get(base_name)
+            if previous_base is None or current_base is None or previous_base.empty:
+                continue
+            prior_value = previous_base.iloc[-1]
+            current_value = current_base.iloc[0]
+            if pd.isna(prior_value) or pd.isna(current_value):
+                continue
+            if suffix == " Slope":
+                series.iloc[0] = current_value - prior_value
+            elif suffix == " Change %":
+                series.iloc[0] = (
+                    (current_value - prior_value) / abs(prior_value) * 100
+                    if prior_value != 0
+                    else np.nan
+                )
+            elif suffix == " Rising":
+                series.iloc[0] = float(current_value > prior_value)
+            elif suffix == " Falling":
+                series.iloc[0] = float(current_value < prior_value)
+        self._candles = pd.concat([self._candles, new_candles])
+        updated_values: dict[str, pd.Series] = {}
+        for name, values in new_values.items():
+            previous = self._values.get(name)
+            updated_values[name] = (
+                values.copy()
+                if previous is None
+                else pd.concat([previous, values]).loc[
+                    lambda series: ~series.index.duplicated(keep="last")
+                ].sort_index()
+            )
+        self._values = updated_values
+        self._advance_state(new_candles)
         return self._values
 
     def values(self) -> dict[str, pd.Series]:

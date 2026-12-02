@@ -55,6 +55,9 @@ class ConditionNode(ContractModel):
     lhs_offset: int = Field(default=0, ge=0)
     rhs_offset: int = Field(default=0, ge=0)
     lookback: int = Field(default=0, ge=0)
+    strict: bool | None = None
+    rel_tol: float = Field(default=1e-9, ge=0)
+    abs_tol: float = Field(default=1e-6, ge=0)
     join: Literal["AND", "OR"] = "AND"
     conditions: list[ConditionNode] | None = None
     children: list[ConditionNode] | None = None
@@ -523,13 +526,18 @@ def _condition_errors(
             _condition_errors(child, names, f"{path}.conditions[{index}]", errors)
         return
     lhs = condition.lhs or condition.indicator
-    if (
-        lhs
-        and "TIME" not in lhs.upper()
-        and "DAY" not in lhs.upper()
-        and lhs not in names
-        and lhs not in condition_value_field_schemas()
-    ):
+    normalize = lambda value: " ".join(
+        re.sub(r"[_-]+", " ", value).casefold().split()
+    )
+    known_names = {normalize(name) for name in names}
+    known_values = {normalize(name) for name in condition_value_field_schemas()}
+    known_values.update({
+        "open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4",
+        "current open", "current high", "current low", "current close",
+        "previous open", "previous high", "previous low", "previous close",
+        "prev open", "prev high", "prev low", "prev close",
+    })
+    if lhs and normalize(lhs) not in known_names | known_values:
         errors.append(_issue(f"{path}.lhs", "UNKNOWN_REFERENCE", f"'{lhs}' is not a configured indicator or candle field."))
     operator = canonical_condition_operator(condition.op or condition.operator)
     if operator is None:
