@@ -1,0 +1,321 @@
+//@version=5
+strategy("EMA 9/21 + Supertrend + RSI + VWAP + ATR Trailing SL | CE/PE Intraday",
+     overlay = true,
+     initial_capital = 100000,
+     default_qty_type = strategy.percent_of_equity,
+     default_qty_value = 100,
+     commission_type = strategy.commission.percent,
+     commission_value = 0.03,
+     calc_on_every_tick = false,
+     process_orders_on_close = false,
+     max_bars_back = 500)
+
+// ───────────── INPUTS ─────────────
+
+// EMA
+grpEma = "EMA"
+emaFastLen = input.int(9, "Fast EMA", group = grpEma)
+emaSlowLen = input.int(21, "Slow EMA", group = grpEma)
+
+// Supertrend
+grpSt = "Supertrend"
+stAtrLen = input.int(10, "ATR Length", group = grpSt)
+stFactor = input.float(3.0, "Factor", step = 0.1, group = grpSt)
+
+// RSI
+grpRsi = "RSI Filter"
+rsiLen = input.int(14, "RSI Length", group = grpRsi)
+rsiBuyMin = input.int(50, "CE RSI Minimum", group = grpRsi)
+rsiBuyMax = input.int(75, "CE RSI Maximum", group = grpRsi)
+rsiSellMax = input.int(50, "PE RSI Maximum", group = grpRsi)
+rsiSellMin = input.int(25, "PE RSI Minimum", group = grpRsi)
+
+// VWAP FILTER
+grpVWAP = "VWAP Filter"
+useVWAP = input.bool(true, "Enable VWAP Filter", group = grpVWAP)
+
+// ATR STOPLOSS / TARGET
+grpRisk = "Initial ATR Stoploss / Target"
+atrLen = input.int(14, "ATR Length", group = grpRisk)
+slMult = input.float(1.5, "Initial SL = ATR x", step = 0.1, group = grpRisk)
+rrRatio = input.float(3.0, "Target = SL x (Risk:Reward)", step = 0.1, group = grpRisk)
+useTarget = input.bool(true, "Use Fixed Target", group = grpRisk)
+
+// TRAILING STOPLOSS
+grpTrail = "Trailing Stoploss"
+useBE = input.bool(true, "Move SL to breakeven", group = grpTrail)
+beAtR = input.float(1.0, "Breakeven after profit = R x", step = 0.1, group = grpTrail)
+useTrail = input.bool(true, "Use ATR trailing SL", group = grpTrail)
+trailStartR = input.float(1.0, "Start trailing after profit = R x", step = 0.1, group = grpTrail)
+trailMult = input.float(2.0, "Trail distance = ATR x", step = 0.1, group = grpTrail)
+useStFlip = input.bool(false, "Also exit on Supertrend flip", group = grpTrail)
+
+// TIME SETTINGS
+grpTime = "Time (IST)"
+startH = input.int(9, "Start Hour", group = grpTime)
+startM = input.int(30, "Start Minute", group = grpTime)
+lastEntryH = input.int(14, "Last Entry Hour", group = grpTime)
+lastEntryM = input.int(30, "Last Entry Minute", group = grpTime)
+exitH = input.int(15, "Square-off Hour", group = grpTime)
+exitM = input.int(0, "Square-off Minute", group = grpTime)
+maxTrades = input.int(3, "Max trades per day", minval = 1, group = grpTime)
+
+// DAILY LOSS PROTECTION
+grpProtection = "Daily Loss Protection"
+maxConsecutiveLosses = input.int(2, "Maximum consecutive losses", minval = 1, group = grpProtection)
+
+// OVERALL CAPITAL PROTECTION
+grpCapital = "Overall Capital Protection"
+maxOverallLossPct = input.float(2.0, "Maximum overall capital loss (%)",
+     minval = 0.1, step = 0.1, group = grpCapital)
+
+// ───────────── INDICATORS ─────────────
+
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+
+[stLine, stDir] = ta.supertrend(stFactor, stAtrLen)
+
+rsiVal = ta.rsi(close, rsiLen)
+atrVal = ta.atr(atrLen)
+
+// VWAP
+vwapValue = ta.vwap(hlc3)
+
+vwapBullish = not na(vwapValue) and close > vwapValue
+vwapBearish = not na(vwapValue) and close < vwapValue
+
+// EMA CROSSOVER
+crossUp = ta.crossover(emaFast, emaSlow)
+crossDown = ta.crossunder(emaFast, emaSlow)
+
+// ───────────── TIME LOGIC ─────────────
+
+barMin = timeframe.in_seconds() / 60
+
+tod = hour(time, "Asia/Kolkata") * 60 +
+     minute(time, "Asia/Kolkata")
+
+startTod = startH * 60 + startM
+lastTod = lastEntryH * 60 + lastEntryM
+exitTod = exitH * 60 + exitM
+
+canEnter = tod >= startTod and
+     (tod + barMin) <= lastTod
+
+squareOff = (tod + barMin) >= exitTod
+
+newDay = ta.change(time("D")) != 0
+
+// ───────────── DAILY TRADE / LOSS COUNTERS ─────────────
+
+var int tradesToday = 0
+var int consecutiveLosses = 0
+var int lastClosedTrades = 0
+
+if newDay
+    tradesToday := 0
+    consecutiveLosses := 0
+    lastClosedTrades := strategy.closedtrades
+
+// Detect newly closed trades
+if strategy.closedtrades > lastClosedTrades
+    for tradeNum = lastClosedTrades to strategy.closedtrades - 1
+
+        tradeProfit = strategy.closedtrades.profit(tradeNum)
+
+        if tradeProfit < 0
+            consecutiveLosses += 1
+        else if tradeProfit > 0
+            consecutiveLosses := 0
+
+    lastClosedTrades := strategy.closedtrades
+
+lossLimitReached = consecutiveLosses >= maxConsecutiveLosses
+
+// ───────────── OVERALL CAPITAL PROTECTION ─────────────
+
+maxLossAmount = strategy.initial_capital * maxOverallLossPct / 100
+
+equityStopLevel = strategy.initial_capital - maxLossAmount
+
+var bool tradingHalted = false
+
+if not tradingHalted and strategy.equity <= equityStopLevel
+    tradingHalted := true
+
+// Close open position after capital protection triggers
+if tradingHalted and strategy.position_size != 0
+    strategy.close_all(comment = "Overall Capital Stop")
+
+// ───────────── ENTRY SIGNALS ─────────────
+
+// CE ENTRY
+ceSignal = crossUp and
+     stDir < 0 and
+     rsiVal > rsiBuyMin and
+     rsiVal < rsiBuyMax and
+     canEnter and
+     tradesToday < maxTrades and
+     not lossLimitReached and
+     not tradingHalted and
+     (not useVWAP or vwapBullish)
+
+// PE ENTRY
+peSignal = crossDown and
+     stDir > 0 and
+     rsiVal < rsiSellMax and
+     rsiVal > rsiSellMin and
+     canEnter and
+     tradesToday < maxTrades and
+     not lossLimitReached and
+     not tradingHalted and
+     (not useVWAP or vwapBearish)
+
+// ───────────── POSITION VARIABLES ─────────────
+
+var float entryAtr = na
+var float slPrice = na
+var float peak = na
+var float trough = na
+
+if ceSignal and strategy.position_size <= 0
+    entryAtr := atrVal
+    tradesToday += 1
+    strategy.entry("CE", strategy.long)
+
+if peSignal and strategy.position_size >= 0
+    entryAtr := atrVal
+    tradesToday += 1
+    strategy.entry("PE", strategy.short)
+
+// ───────────── POSITION STATE ─────────────
+
+justLong = strategy.position_size > 0 and strategy.position_size[1] <= 0
+justShort = strategy.position_size < 0 and strategy.position_size[1] >= 0
+
+if justLong
+    slPrice := strategy.position_avg_price - entryAtr * slMult
+    peak := high
+
+if justShort
+    slPrice := strategy.position_avg_price + entryAtr * slMult
+    trough := low
+
+if strategy.position_size == 0
+    slPrice := na
+    peak := na
+    trough := na
+
+// ───────────── TRAILING LOGIC ─────────────
+
+risk = entryAtr * slMult
+
+// LONG CE
+if strategy.position_size > 0 and not justLong and not na(slPrice)
+    entryP = strategy.position_avg_price
+    peak := math.max(peak, high)
+
+    if useBE and (peak - entryP) >= risk * beAtR
+        slPrice := math.max(slPrice, entryP)
+
+    if useTrail and (peak - entryP) >= risk * trailStartR
+        slPrice := math.max(slPrice, peak - atrVal * trailMult)
+
+// SHORT PE
+if strategy.position_size < 0 and not justShort and not na(slPrice)
+    entryP = strategy.position_avg_price
+    trough := math.min(trough, low)
+
+    if useBE and (entryP - trough) >= risk * beAtR
+        slPrice := math.min(slPrice, entryP)
+
+    if useTrail and (entryP - trough) >= risk * trailStartR
+        slPrice := math.min(slPrice, trough + atrVal * trailMult)
+
+// ───────────── EXIT ORDERS ─────────────
+
+if strategy.position_size > 0 and not na(slPrice)
+    tpP = strategy.position_avg_price + risk * rrRatio
+
+    strategy.exit("CE Exit", "CE",
+         stop = slPrice,
+         limit = useTarget ? tpP : na)
+
+if strategy.position_size < 0 and not na(slPrice)
+    tpP = strategy.position_avg_price - risk * rrRatio
+
+    strategy.exit("PE Exit", "PE",
+         stop = slPrice,
+         limit = useTarget ? tpP : na)
+
+// ───────────── SUPERTREND FLIP EXIT ─────────────
+
+if useStFlip
+    if strategy.position_size > 0 and stDir > 0
+        strategy.close("CE", comment = "ST flip")
+
+    if strategy.position_size < 0 and stDir < 0
+        strategy.close("PE", comment = "ST flip")
+
+// ───────────── INTRADAY SQUARE-OFF ─────────────
+
+if squareOff
+    strategy.close_all(comment = "3PM Square-off")
+
+// ───────────── PLOTS ─────────────
+
+plot(emaFast, "EMA 9",
+     color = color.new(color.aqua, 0), linewidth = 2)
+
+plot(emaSlow, "EMA 21",
+     color = color.new(color.orange, 0), linewidth = 2)
+
+plot(stLine, "Supertrend",
+     color = stDir < 0 ? color.green : color.red,
+     style = plot.style_linebr)
+
+plot(vwapValue, "VWAP",
+     color = color.yellow, linewidth = 2)
+
+plot(strategy.position_size != 0 ? slPrice : na,
+     "Trailing SL",
+     color = color.new(color.fuchsia, 0),
+     style = plot.style_linebr,
+     linewidth = 2)
+
+plotshape(ceSignal, "CE", shape.labelup,
+     location.belowbar, color.green,
+     text = "CE", textcolor = color.white, size = size.small)
+
+plotshape(peSignal, "PE", shape.labeldown,
+     location.abovebar, color.red,
+     text = "PE", textcolor = color.white, size = size.small)
+
+// ───────────── STATUS INDICATORS ─────────────
+
+bgcolor(canEnter ? color.new(color.blue, 94) : na,
+     title = "Trading Window")
+
+bgcolor(lossLimitReached ? color.new(color.red, 88) : na,
+     title = "Daily Loss Limit Reached")
+
+bgcolor(tradingHalted ? color.new(color.maroon, 80) : na,
+     title = "Overall Capital Protection Triggered")
+
+plotchar(lossLimitReached, "Trading Stopped",
+     "X", location.top, color.red, size = size.small)
+
+plotchar(tradingHalted, "Overall Trading Halted",
+     "!", location.top, color.maroon, size = size.small)
+
+plot(equityStopLevel, "Overall Equity Stop Level",
+     display = display.data_window)
+
+</USER_REQUEST>
+<ADDITIONAL_METADATA>
+The current local time is: 2026-11-01T11:02:39+05:30.
+
+The user's current state is as follows:
+Other open documents:
+- c:\Users\anand\Desktop\stock\backend\test_metrics_verify.py (LANG

@@ -1,0 +1,16 @@
+[Unit]
+Description=StockLab FastAPI Backend
+After=network.target
+
+[Service]
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/stocklab/backend
+EnvironmentFile=/home/ubuntu/stocklab/.env
+ExecStart=/home/ubuntu/stocklab/backend/.venv/bin/uvicorn backend.app.main:app --host 127.0.0.1 --port 8001
+Environment="PYTHONPATH=/home/ubuntu/stocklab"
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

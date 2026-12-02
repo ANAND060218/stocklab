@@ -1,0 +1,135 @@
+# Spec-to-Plan Traceability Checkpoint
+metadata:
+  generated: "2026-11-11"
+  source_spec: "User-provided Algoverse AI Agent master prompt attachment (read-only)"
+  target_plan: ".github/plans/algoverse-ai-agent/plan.md"
+
+summary:
+  total_requirements: 14
+  covered_requirements: 14
+  missing_requirements: 0
+  coverage_percentage: 100.0
+
+requirements:
+  - req_id: "REQ-001"
+    req_description: "Configurable OpenAI-compatible provider, secure settings, connection/model checks, streaming/tool-call support detection"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1/3/7"
+      phase_name: "Foundational persistence, provider, and settings UI"
+      items: [{item_id: "1.1", description: "Secure provider configuration"}, {item_id: "3.1", description: "OpenAI-compatible provider"}, {item_id: "3.2", description: "Tool-call capability probe"}, {item_id: "7.3", description: "Settings and permissions UI"}]
+    notes: "Ollama is one configured OpenAI-compatible endpoint, not a hardcoded provider."
+  - req_id: "REQ-002"
+    req_description: "Persistent multi-turn agent chat, streaming, cancellation, rich tool status, instructions and follow-ups"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-3/7"
+      phase_name: "Conversation orchestration and chat workspace"
+      items: [{item_id: "3.3", description: "Persist conversations and stream the agent loop"}, {item_id: "7.2", description: "Algoverse AI workspace"}, {item_id: "7.4", description: "Structured result rendering"}]
+    notes: ""
+  - req_id: "REQ-003"
+    req_description: "Dynamic, versioned discovery of strategy, indicator, condition, market, and tool capabilities"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-2/4/6"
+      phase_name: "Dynamic capability and shared schema"
+      items: [{item_id: "2.1", description: "Shared strategy and condition metadata"}, {item_id: "2.2", description: "Versioned capability APIs"}, {item_id: "4.1", description: "Typed tool registry"}, {item_id: "6.1", description: "Discover optimizable parameters"}]
+    notes: ""
+  - req_id: "REQ-004"
+    req_description: "Understand, validate, explain, compare, draft, version, and load actual strategy JSON"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-2/4/7"
+      phase_name: "Strategy contracts, tools, and builder handoff"
+      items: [{item_id: "2.1", description: "Backend strategy schema and validator"}, {item_id: "4.2", description: "Strategy draft tools"}, {item_id: "4.3", description: "Strategy Builder handoff"}, {item_id: "7.4", description: "Strategy previews and actions"}]
+    notes: ""
+  - req_id: "REQ-005"
+    req_description: "Typed tools call actual application services with bounded results and audit records"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1/2/3/4/5/6"
+      phase_name: "Persistence, context, tools, and research jobs"
+      items: [{item_id: "1.2", description: "AI persistence models"}, {item_id: "2.2", description: "Capability APIs"}, {item_id: "3.3", description: "Tool-call loop"}, {item_id: "3.4", description: "Permissions and audit"}, {item_id: "4.1", description: "Application tool registry"}, {item_id: "5.1", description: "Research jobs"}, {item_id: "5.2", description: "Backtest tools"}, {item_id: "6.2", description: "Optimization trials"}]
+    notes: ""
+  - req_id: "REQ-006"
+    req_description: "Explain strategy behavior, no-trade causes, and individual trades using diagnostics and actual evidence"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-2/4/5"
+      phase_name: "Evaluator discovery and evidence-backed analytics"
+      items: [{item_id: "2.1", description: "Condition metadata"}, {item_id: "4.2", description: "Strategy explain tools"}, {item_id: "5.2", description: "Backtest tools"}, {item_id: "5.3", description: "Trade and zero-signal diagnostics"}, {item_id: "5.4", description: "Actual-data analytics"}]
+    notes: ""
+  - req_id: "REQ-007"
+    req_description: "Propose bounded search spaces and run actual reproducible optimization through the existing backtest engine"
+    priority: "P2"
+    plan_mapping:
+      phase: "Phase-6"
+      phase_name: "Bounded optimization and validation"
+      items: [{item_id: "6.1", description: "Optimizable parameter metadata"}, {item_id: "6.2", description: "Deterministic trials"}, {item_id: "6.3", description: "Out-of-sample ranking"}]
+    notes: ""
+  - req_id: "REQ-008"
+    req_description: "Compute actual metrics, compare candidates, label validation/OOS results and show rich outputs"
+    priority: "P2"
+    plan_mapping:
+      phase: "Phase-5/6/7"
+      phase_name: "Analytics, optimization, and result views"
+      items: [{item_id: "5.2", description: "Persist backtest evidence"}, {item_id: "5.4", description: "Actual trade metrics"}, {item_id: "6.2", description: "Trial metrics"}, {item_id: "6.3", description: "Validation/OOS ranking"}, {item_id: "7.4", description: "Rich result cards"}]
+    notes: ""
+  - req_id: "REQ-009"
+    req_description: "Persist custom instructions, provider preferences, optimization defaults, and tool permissions"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1/3/7"
+      phase_name: "Settings persistence and UI"
+      items: [{item_id: "1.1", description: "Secure settings"}, {item_id: "1.2", description: "AI settings model"}, {item_id: "3.4", description: "Permission enforcement"}, {item_id: "7.3", description: "Settings UI"}]
+    notes: ""
+  - req_id: "REQ-010"
+    req_description: "Supply live application context and maintain bounded conversation/research memory"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1/2/3/4/5/7"
+      phase_name: "Context, memory, and application integration"
+      items: [{item_id: "1.2", description: "Conversation and research persistence"}, {item_id: "2.2", description: "Dynamic application context"}, {item_id: "3.3", description: "Bounded conversation history"}, {item_id: "4.1", description: "Application tools"}, {item_id: "5.1", description: "Research job persistence"}, {item_id: "7.1", description: "Frontend context store"}, {item_id: "7.2", description: "Context-aware chat"}]
+    notes: "Single-operator shared persistence; identity isolation deferred per user choice."
+  - req_id: "REQ-011"
+    req_description: "Enforce permissions and approval for state changes; never expose live order placement"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1/3/4/7/8"
+      phase_name: "Permission gates and safe UI"
+      items: [{item_id: "1.1", description: "Safe provider configuration"}, {item_id: "3.4", description: "Server permissions and audit"}, {item_id: "4.2", description: "Approved strategy saves"}, {item_id: "7.3", description: "Permission controls"}, {item_id: "8.2", description: "Document constraints"}]
+    notes: ""
+  - req_id: "REQ-012"
+    req_description: "Run long operations as tracked, cancellable, reproducible jobs"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1/3/5/6"
+      phase_name: "Job persistence and lifecycle"
+      items: [{item_id: "1.2", description: "Job persistence models"}, {item_id: "1.3", description: "Service lifecycle"}, {item_id: "3.3", description: "Conversation cancellation"}, {item_id: "5.1", description: "Research job lifecycle"}, {item_id: "5.2", description: "Backtest execution"}, {item_id: "6.2", description: "Optimization job execution"}]
+    notes: "The planned runner is in-process for the current single-process local app."
+  - req_id: "REQ-013"
+    req_description: "Add integrated AI navigation, settings, approval UI, structured result cards, and Strategy Builder handoff"
+    priority: "P2"
+    plan_mapping:
+      phase: "Phase-4/7"
+      phase_name: "Builder integration and AI UI"
+      items: [{item_id: "4.3", description: "Load validated drafts into builder"}, {item_id: "7.1", description: "Application context store"}, {item_id: "7.2", description: "Chat workspace"}, {item_id: "7.3", description: "Settings UI"}, {item_id: "7.4", description: "Rich structured results"}]
+    notes: ""
+  - req_id: "REQ-014"
+    req_description: "Preserve current behavior and meet supplied acceptance scenarios with real tool evidence"
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1/2/3/4/8"
+      phase_name: "Compatibility, authorization, and acceptance gates"
+      items: [{item_id: "1.3", description: "Lifecycle integration"}, {item_id: "2.1", description: "Backward-compatible validation"}, {item_id: "3.4", description: "Permission tests"}, {item_id: "4.2", description: "Immutable strategy drafts"}, {item_id: "4.3", description: "Builder regression coverage"}, {item_id: "8.1", description: "End-to-end acceptance tests"}, {item_id: "8.2", description: "Documentation"}]
+    notes: ""
+
+missing_requirements: []
+orphan_plan_items: []
+
+validation:
+  passed: true
+  errors: []
+  warnings:
+    - "The user selected single-operator scope; account identity and per-user isolation are explicitly deferred."
+    - "The supplied prompt did not contain REQ IDs; REQ-001 through REQ-014 are assigned in plan.md for traceability."

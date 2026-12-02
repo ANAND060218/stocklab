@@ -1,0 +1,148 @@
+StockLab Build Prompts: Five Phases to a Trustworthy AI Algo Platform
+Paste the common instructions plus ONE phase prompt into your coding agent at a time. Do not paste all phases at once: each phase is days of work and must be verified before the next begins.
+How to use this document
+1.  Paste the Common instructions block first, then one Phase prompt below it.
+2.  Wait for the agent's final report. Check the test results and the limitations list yourself.
+3.  Only then paste the next phase.
+4.  Skip the optional phases (research ingestion, distributed infrastructure, live trading) until the five core phases pass.
+Common instructions (include with every phase)
+You are working inside my existing StockLab / Algoverse codebase (React/Vite frontend, FastAPI/Python backend). Implement the specified phase completely inside the existing application. Do not build a separate demo or prototype.
+Mandatory rules
+1.  First inspect the existing code, APIs, database models, tests and UI related to this phase. Report what you found before changing anything.
+2.  Treat my StockLab / Algoverse Capability Report as the baseline. Verify each claim in it against the code rather than trusting it. Search the codebase before deciding a feature is missing.
+3.  Preserve working functionality. Do not rebuild modules that already work. Keep saved strategies and existing APIs compatible; if a breaking change is unavoidable, add a migration.
+4.  No fake implementations: no placeholder endpoints, hardcoded results, mock production data, or UI-only features that do not work end to end.
+5.  Never silently substitute synthetic data or theoretical option prices for actual historical contract prices. Every price in the system must carry a provenance label: ACTUAL_HISTORICAL, LIVE_QUOTE, THEORETICAL, or MISSING.
+6.  Backend validation is authoritative. Frontend validation is supplementary.
+7.  The LLM must never compute or invent financial results. Every number comes from the deterministic engine or a tool result.
+8.  Add or update backend tests, frontend tests and integration tests. Use deterministic fixtures. Run the full existing test suite and the production frontend build.
+9.  Update DEVELOPMENT_TRACKER.md and the relevant technical docs.
+10.  Do not mark anything complete because an endpoint, model or UI exists. Verify the whole workflow.
+11.  Live broker order placement must stay disabled. Do not add any live-order tool, endpoint or code path.
+12.  Do not expose access tokens or credentials in logs, frontend code, reports or committed files.
+Upstox rule. When the task touches Upstox (candles, expired contracts, quotes, WebSockets, rate limits, authentication), first find the Upstox .txt documentation in the StockLab project folder and read the relevant sections. Use its real endpoints, parameters and response formats. Cross-check existing Upstox code before modifying it. Do not invent endpoints, limits or response fields. If the document does not cover something, or cannot be found, say so explicitly instead of guessing.
+Completion procedure
+1.  Inspect and report the current implementation.
+2.  List the exact files and modules that need changes.
+3.  Write a short implementation plan.
+4.  Implement the full scope of this phase only.
+5.  Run tests, add missing tests, run builds.
+6.  Verify persistence, API integration, UI behavior and error handling.
+7.  Update documentation and the tracker.
+8.  Report: completed work, files changed, test results, known limitations, remaining work.
+STRICT STOP RULE: Complete only this phase. Do not start later phases. Do not claim unfinished work is complete. Stop after the final report and wait for my next prompt.
+Where the project stands (audit of 14 Nov 2026)
+The updated capability report shows the foundation is mostly built, so these prompts no longer redo it. Treat the report as a claim to verify against the code, not as proof.
+Already done (do not rebuild): canonical schema, validation and execution plan; templates and save/reload; conditions and indicator registry; historical backtests using real Upstox contract premiums (missing prices block entry); nearest/weekly/monthly/exact expiry resolution; per-leg SL/TP; configurable charges and percentage slippage models; margin provenance labels; basic re-entry policy; paper runtime with independent strategies; read-only AI tools including bounded optimization.
+Gaps that matter for optimization:
+• Charge rates default to zero, so unconfigured results silently omit costs. An optimizer would overfit to a cost-free world.
+• Instrument-master snapshots are not archived, so a backtest cannot be reproduced exactly later.
+• Strike selection supports only ATM and OTM/ITM 1-5. Distance in points, percent of underlying and premium-target selectors do not exist yet.
+• Paper trading prices options theoretically, while backtests use actual historical premiums, so the two disagree by design.
+• Financial metrics (Sharpe, Sortino, drawdown and so on) have no recorded verification.
+• The legacy re_execute flag does nothing in the engine.
+• JSON editor errors are invisible, there is no browser E2E coverage, and the AI capability report has no evidence-linked status matrix.
+The order below fixes only what optimization needs first, builds the optimizer, then returns to paper realism and builder polish.
+Phase 1: Optimization-readiness gaps
+Objective. Close the small gaps that would make optimization results misleading or irreproducible. Do not rebuild anything the audit marks DONE.
+Scope
+1.  Reproducible market metadata. Persist immutable, content-addressed instrument-master and contract snapshots with the resolver and schema version, and verify historical expiry dates against authoritative exchange-calendar data. Same config, same data and same snapshot must reproduce identical instrument keys. Missing or ambiguous metadata blocks entry.
+2.  Cost realism by default. Add selectable, visible charge profiles with current nonzero rates (stored with effective date and source, editable, never silently stale) and a sensible default slippage. Any result produced with zero or unconfigured costs must be flagged on the result itself, in the API and in the UI. Keep historical, configured and current-provider margin clearly separate; do not infer historical margin.
+3.  Data availability matrix. With real provider calls, measure what history Upstox actually returns: underlying, futures, and expired option contracts by instrument, timeframe and date range. Output a matrix (available, partial, unavailable) with evidence. This decides which optimization spaces can run honestly, especially premium-based strike selection.
+4.  Price provenance on every result. Each fill and each backtest result carries a label: ACTUAL_HISTORICAL, CONFIGURED_MODEL (slippage, charges), LIVE_QUOTE or THEORETICAL. Never mix them silently.
+5.  Verify financial metrics. Deterministic hand-calculated fixtures for gross and net P&L, win rate, profit factor, expectancy, maximum drawdown, Sharpe, Sortino, average win and loss, risk/reward, trade duration and equity curve. Document how open positions, partial exits and charges are treated.
+6.  Settle re-execute. Either remove the legacy re_execute flag from the schema and UI, or implement it with written semantics (cooldown, same-candle rule, limits) and tests. Add re-entry cooldown edge-case tests.
+7.  Determinism. The same config on the same snapshot run twice must give identical trades. Add this as a regression test.
+Tests. Snapshot reproduction, missing metadata blocking, charge-profile fixtures, zero-cost flagging, provenance propagation, metric fixtures, re-entry edge cases, determinism.
+Acceptance criteria
+• A backtest can be reproduced exactly from stored metadata.
+• No result can hide that costs were zero.
+• A data availability matrix states what can and cannot be backtested.
+• Metrics pass fixtures.
+Phase 2: Optimization engine (variant space and fast replay)
+Objective. Build the engine that runs thousands of strategy variants through the real Algoverse logic quickly, by loading data once and reusing every computation that can safely be reused. This phase builds the engine and variant space only. Search and the AI planner come in Phase 3.
+Scope
+1.  Audit and benchmark first. Inspect the existing bounded optimization and backtest engine. Measure one backtest on a fixed workload (for example 1 year of NIFTY 5-minute data with option legs) and where the time goes: data loading, indicators, contract lookup, simulation. Report this baseline before changing anything.
+2.  Extend contract selection first. The engine supports ATM and OTM/ITM 1-5 plus expiry choices. Add, in the canonical schema, resolver and engine, with backward compatibility and versioning: fixed distance in points, percentage of underlying (for example 1%), premium target (nearest to a chosen rupee price such as 100, or within a range), and delta target only where real Greeks exist. Premium-based selection must use actual historical premiums and fail clearly where unavailable. Never fall back to theoretical prices.
+3.  Declarative variant space. A versioned, backend-validated specification of what may vary on a base strategy version. Only dimensions the engine truly executes are allowed. If a dimension listed here (for example partial exits or entry delay) is not yet supported, either implement it in the engine with tests first or exclude it from the variant space:
+    ◦ Contract selection: the selectors above, plus expiry choice and, for multi-leg templates, structure parameters (iron condor wing width, hedge distance, spread width, leg ratios, straddle versus strangle).
+    ◦ Indicators: parameter values, type swaps, indicator timeframe, output used, and the base strategy timeframe (for example 3m, 5m, 15m).
+    ◦ Conditions: thresholds, lookbacks, confirmation candles, AND/OR structure, and including or omitting each individual condition.
+    ◦ Exits and risk: stop and target as percent, points or ATR multiple; reward-to-risk ratio (1:1.5, 1:2, 1:3); trailing stops (fixed, ATR, Parabolic SAR or moving-average based, with step size); break-even stops; partial exits and scale-outs; indicator-based exits; time-based exit and square-off time; leg-level versus case-level.
+    ◦ Time filters: entry window, time-of-day buckets, no-trade first N minutes, day of week, expiry day versus other days, month. Entry timing: enter on the signal candle close or the next open, delay entry by N candles, and limit versus market entry assumption.
+    ◦ Trade count: maximum entries per day, cooldown, re-entry limit, one trade per day.
+    ◦ Regime filters: trend strength (for example ADX), higher-timeframe trend, volatility percentile, gap days, narrow-range days; VIX only if real data exists.
+    ◦ Sizing and direction: fixed lots, percent of capital, risk-based; long only, short only, both; buying versus selling options. Kelly or Optimal F sizing only as an opt-in option with an overfitting warning, never as a default.
+4.  Classify each dimension as changing entry/exit signals or changing only execution (strike method, stop, target, sizing, charges). This drives the speedup.
+5.  Fast replay.
+    ◦ Load candles and option-contract prices once into memory in a columnar form shared across variants.
+    ◦ Cache indicator series per (instrument, timeframe, indicator, parameters).
+    ◦ Compute entry/exit signals once per distinct signal configuration, then replay many execution variants over them.
+    ◦ Cache contract-price lookups per (time, strike, expiry).
+    ◦ Apply a filter as a mask over trades only when provably equivalent. Anything that changes later trades (maximum entries per day, cooldown, re-entry) must be re-simulated.
+    ◦ Respect configured worker and concurrency limits.
+6.  Equivalence guarantee (required). The standard backtest engine stays authoritative. For sampled variants of every dimension group, the fast path must match it trade for trade, including charges, slippage and provenance. Any difference blocks release.
+7.  Combinatorial control. Count variants and estimate runtime before running; enforce caps; warn on explosive spaces and offer one-at-a-time or sampled alternatives.
+8.  Compact storage. Persist per variant: exact settings, metrics, provenance summary and a reference to its trades, so any variant can be reproduced.
+9.  Benchmark report. Publish before/after timings and variants per second on the same workload.
+Tests. Equivalence per dimension group; cache invalidation (a changed parameter never reuses a stale series); new selector fixtures; missing contract price handled as unavailable; masking only where equivalent; cap enforcement; saved strategies still load.
+Acceptance criteria
+• Variants from every listed group run through one engine and match the standard engine exactly.
+• Measured speedup is reported with the workload described.
+• Unavailable data fails explicitly.
+• Variant counts and runtime are estimated and capped before a run.
+Phase 3: Search, validation and the AI optimizer
+Objective. Use the Phase 2 engine to search intelligently, guard against fooling ourselves, and let the existing AI agent plan and explain experiments. Every number comes from the engine.
+Scope
+1.  Audit the existing agent first. List every current AI tool (validation, backtest, bounded optimization and the rest), what works, and what is weak. Extend it; do not build a parallel agent. Run it on about 20 realistic strategy descriptions and record failures. Fix only what the audit finds.
+2.  Capability evidence matrix. Extend the capability API with evidence-linked status (DONE, PARTIAL, NOT IMPLEMENTED, NOT VERIFIED) per feature, linked to tests. The agent reads it at runtime and never assumes a feature exists.
+3.  Persistent jobs. Reuse the workload manager. Jobs and trials survive restart, report real progress, never depend on an open HTTP request, and enforce limits on trials, concurrency, runtime, data range and parameter ranges. Every trial is reproducible from stored data and the Phase 1 snapshot.
+4.  Search methods. Grid, random, one-at-a-time sensitivity, and condition ablation first. Add Bayesian or evolutionary search only if the benchmark shows it beats random search for the same budget. A local optimizer (Nelder-Mead or Powell) may refine an already validated candidate but must never select one, because it climbs to sharp peaks.
+5.  Overfitting protection (required).
+    ◦ Chronological train, validation and test splits, plus walk-forward evaluation. The final test period never selects parameters.
+    ◦ Record how many variants were tried and account for it: the best of thousands is partly luck, so require out-of-sample confirmation and report a multiple-testing-aware score.
+    ◦ Prefer stable regions over sharp peaks; reject candidates whose edge vanishes when a parameter moves slightly.
+    ◦ Minimum trade count and profit-concentration checks.
+    ◦ Sensitivity to higher charges and slippage.
+    ◦ Performance split by regime and by time or day bucket. Also check that a candidate holds on neighboring timeframes and a related instrument (for example BANKNIFTY) before ranking it highly.
+6.  Objectives. Multi-objective ranking over net return, drawdown, Sharpe, Sortino, profit factor, expectancy and stability. Never rank by profit alone.
+7.  AI optimizer tools and planner. Add tools to describe the variant space, estimate trials and runtime, submit a job and read results. On "optimize this strategy", the agent loads the exact version, checks data availability and provenance, proposes dimensions, ranges and objective, shows estimated cost, asks for approval when limits require it, and submits the job. It reports only what the engine returned, labelling claims as verified, statistical, interpretation or proposed. It has no live-order tool.
+8.  Results UI. Baseline versus variants, best candidates, in-sample versus out-of-sample, drawdown, sensitivity, robustness, rejected candidates with reasons, and a recommended next experiment. The user can save a candidate as a new immutable strategy version and send it to paper trading.
+Tests. Job survives restart; limits enforced; trial reproducibility; no test-period leakage; a deliberately overfitted fixture is rejected; the agent never reports an unrun experiment.
+Acceptance criteria
+The agent plans a bounded experiment, runs it through the fast engine, persists and compares trials, confirms candidates out of sample with the number of variants tried disclosed, and recommends a reproducible candidate.
+Phase 4: Paper trading realism and hardening
+Objective. Make paper results comparable to backtests and safe across restarts. Reuse the working paper runtime.
+Scope
+1.  Audit backend/app/execution/strategy_runtime.py, paper orders, trades, positions, scheduler and WebSocket updates.
+2.  Option pricing honesty. Paper currently prices options theoretically. Read the Upstox documentation, then use live option-contract quotes (through the shared data path, never one WebSocket per strategy) where the provider supports them, with a clear provenance label per fill (LIVE_QUOTE versus THEORETICAL). Fall back to theoretical only when explicitly labelled.
+3.  Fill model. Apply the same charge profile and slippage model as backtests, and record them per fill.
+4.  Idempotency and recovery. Unique execution identifiers and persisted processed-candle IDs so duplicate events, restarts and retries never create duplicate orders. Test restart with an open position, lost WebSocket, stale data, failed requests and pause/resume.
+5.  Isolation and observability. One failing strategy must not affect others. Expose last evaluated candle, evaluation latency, queue depth, skipped ticks, health and last error per deployment.
+6.  Measure the open items: post-restart timestamps, 5-minute current-day behavior, four or more simultaneous strategies at high tick rate, and the configured maximum of 20 strategies.
+7.  Backtest/paper parity test. Feed identical candles to both and compare decisions, documenting legitimate differences.
+Acceptance criteria
+Strategies run independently, recover after restart without duplicate execution, label every fill's price source, and live order placement remains disabled.
+Phase 5: Builder feedback and browser E2E
+Objective. Remove the remaining usability and verification gaps in the Strategy Studio.
+Scope
+1.  Show JSON parse errors inline, and block save and backtest while the JSON editor holds invalid text so stale visual state is never submitted.
+2.  Tests for visual/JSON round-trips, exact-expiry selection, template and AI-draft loading, and preservation of legacy saved expiry values.
+3.  Surface the new selectors and variant space from Phase 2 in the builder only where the engine executes them.
+4.  Browser E2E: build, validate, backtest, save and reload, deploy to paper, view live charts, plus provider errors and unavailable contracts, all without sending real orders.
+Acceptance criteria
+Invalid JSON is visibly flagged, no stale strategy can be submitted, saved strategies keep their exact configuration, and the full workflow passes in a browser test.
+Success criteria and realistic expectations (applies to every phase)
+• The goal is not a perfect strategy. It is to separate strategies likely to be real from those that only fit one period of data. Expect most candidates to be rejected.
+• Judge candidates only by out-of-sample and walk-forward results, never by in-sample numbers. Always report how many variants were tried.
+• A good outcome is a few candidates with a modest edge that held across several periods, survives higher costs and slippage, and then holds up in weeks of paper trading compared against the backtest.
+• The AI proposes and explains. The deterministic engine produces every number. The system cannot predict profit, cannot test data the provider does not have, and cannot reproduce real exchange fills.
+• Out of scope for these phases (research later, only after the basics work): Monte Carlo and bootstrap analysis of trade sequences, periodic re-optimization and regime switching, portfolio-level allocation across strategies, and automatic discovery of new rule combinations.
+Optional later phases (do not start until Phases 1-5 pass)
+• Research ingestion. URLs, PDFs and notes converted to strategy specifications, with a clear separation of source-stated rules, AI interpretation, suggestions and missing information, and links from strategies back to sources.
+• Distributed architecture. Separate market-data gateway, strategy workers and AWS deployment. Only when measurements from Phase 5 show a real bottleneck.
+• Live trading. A separate, fully certified execution service with explicit user approval per deployment, kill switch, reconciliation and idempotency. Disabled by default, never reachable by the AI.
+Final reminders
+• Work one vertical slice first: a single NIFTY 5-minute EMA-cross strategy made trustworthy end to end before generalizing.
+• Keep the AI as a research assistant; the deterministic engine produces every number.
+• Paper trade for weeks and compare against backtest expectations before trusting anything.

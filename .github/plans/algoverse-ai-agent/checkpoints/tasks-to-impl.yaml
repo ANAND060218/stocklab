@@ -1,0 +1,195 @@
+metadata:
+  generated: "2026-11-11"
+  source_tasks: ".github/plans/algoverse-ai-agent/plan.md (verification batch subset)"
+  last_updated: "2026-11-11"
+
+summary:
+  total_tasks: 5
+  completed_tasks: 3
+  in_progress_tasks: 1
+  pending_tasks: 1
+  completion_percentage: 60.0
+
+tasks:
+  - task_id: "T037"
+    description: "Add job status/result/cancel routes and persist bounded result snapshots."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "backend/app/api/ai.py"
+          changes:
+            - change_type: "modified"
+              description: "Expose persisted AI research-job status and cancellation endpoints."
+        - file: "backend/tests/test_ai_api.py"
+          changes:
+            - change_type: "modified"
+              description: "Verify job retrieval, completed-job cancellation response, and not-found behavior."
+    verification:
+      build_passed: true
+      test_results:
+        command: "python -m unittest backend.tests.test_ai_api"
+        passed: 4
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "The complete backend suite also passed."
+    upstream_trace:
+      plan_item: "5.1"
+      requirements: ["REQ-005", "REQ-012", "REQ-014"]
+      full_trace: "REQ-005/REQ-012/REQ-014 -> Phase 5.1 -> T037 -> backend/app/api/ai.py"
+
+  - task_id: "T038"
+    description: "Cover research-job completion, failure, cancellation, and restart reconciliation."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "backend/app/ai/tools.py"
+          changes:
+            - change_type: "modified"
+              description: "Publish terminal cancellation progress so the in-process job tracker removes completed work."
+        - file: "backend/tests/test_ai_jobs.py"
+          changes:
+            - change_type: "created"
+              description: "Test successful, failed, cancelled, and interrupted job states."
+    verification:
+      build_passed: true
+      test_results:
+        command: "python -m unittest backend.tests.test_ai_jobs"
+        passed: 5
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "All four required job lifecycle outcomes are asserted."
+    upstream_trace:
+      plan_item: "5.1"
+      requirements: ["REQ-005", "REQ-012", "REQ-014"]
+      full_trace: "REQ-005/REQ-012/REQ-014 -> Phase 5.1 -> T038 -> backend/tests/test_ai_jobs.py"
+
+  - task_id: "T064"
+    description: "Add the full 13-scenario deterministic end-to-end agent acceptance suite."
+    status: "in-progress"
+    implementation:
+      files_changed:
+        - file: "backend/tests/test_ai_api.py"
+          changes:
+            - change_type: "modified"
+              description: "Add a deterministic streaming provider fixture covering a registered tool call and persisted multi-turn response."
+        - file: "backend/tests/test_ai_agent.py"
+          changes:
+            - change_type: "modified"
+              description: "Assert that live order-placement and live-deployment tools are absent."
+    verification:
+      build_passed: true
+      test_results:
+        command: "python -m unittest discover -s backend\\tests"
+        passed: 78
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "The streamed context-tool path is verified, but the complete 13-scenario matrix is not implemented."
+    upstream_trace:
+      plan_item: "8.1"
+      requirements: ["REQ-002", "REQ-003", "REQ-004", "REQ-005", "REQ-006", "REQ-007", "REQ-008", "REQ-010", "REQ-011"]
+      full_trace: "REQ-002/REQ-003/REQ-004/REQ-005/REQ-006/REQ-007/REQ-008/REQ-010/REQ-011 -> Phase 8.1 -> T064 -> backend/tests/test_ai_api.py"
+
+  - task_id: "T067"
+    description: "Document AI configuration, permissions, supported tools, and operational limitations."
+    status: "completed"
+    implementation:
+      files_changed:
+        - file: "README.md"
+          changes:
+            - change_type: "modified"
+              description: "Add AI provider setup to the getting-started instructions."
+        - file: "COMPLETE_SYSTEM.md"
+          changes:
+            - change_type: "modified"
+              description: "Document provider setup, tool permissions, no-live-operation boundary, and in-process job limitations."
+    verification:
+      build_passed: true
+      test_results:
+        command: "README AST syntax validation"
+        passed: 1
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Live Ollama/model probe remains unavailable in this environment."
+    upstream_trace:
+      plan_item: "8.2"
+      requirements: ["REQ-001", "REQ-003", "REQ-007", "REQ-009", "REQ-011", "REQ-014"]
+      full_trace: "REQ-001/REQ-003/REQ-007/REQ-009/REQ-011/REQ-014 -> Phase 8.2 -> T067 -> README.md and COMPLETE_SYSTEM.md"
+
+  - task_id: "T051"
+    description: "Implement chronological walk-forward/out-of-sample candidate evaluation and objective-based ranking."
+    status: "pending"
+    implementation:
+      files_changed: []
+    verification:
+      build_passed: false
+      test_results:
+        command: "Not run; implementation remains outstanding."
+        passed: 0
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "The current optimizer returns explicitly in-sample results and does not claim out-of-sample validation."
+    upstream_trace:
+      plan_item: "6.3"
+      requirements: ["REQ-007", "REQ-008"]
+      full_trace: "REQ-007/REQ-008 -> Phase 6.3 -> T051 -> outstanding"
+
+pending_tasks:
+  - task_id: "T051"
+    description: "Implement and test leakage-free chronological out-of-sample evaluation."
+    blocked_by: []
+    priority: "P1"
+
+untracked_changes: []
+
+traceability_chain:
+  - chain_id: "TRACE-AI-JOBS"
+    requirement: "REQ-005, REQ-012, REQ-014"
+    plan_phase: "Phase 5"
+    plan_item: "5.1"
+    tasks: ["T037", "T038"]
+    files:
+      - "backend/app/api/ai.py"
+      - "backend/app/ai/tools.py"
+      - "backend/tests/test_ai_api.py"
+      - "backend/tests/test_ai_jobs.py"
+    status: "complete"
+  - chain_id: "TRACE-AI-ACCEPTANCE"
+    requirement: "REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-010, REQ-011"
+    plan_phase: "Phase 8"
+    plan_item: "8.1"
+    tasks: ["T064"]
+    files:
+      - "backend/tests/test_ai_api.py"
+      - "backend/tests/test_ai_agent.py"
+    status: "partial"
+  - chain_id: "TRACE-AI-DOCS"
+    requirement: "REQ-001, REQ-003, REQ-007, REQ-009, REQ-011, REQ-014"
+    plan_phase: "Phase 8"
+    plan_item: "8.2"
+    tasks: ["T067"]
+    files:
+      - "README.md"
+      - "COMPLETE_SYSTEM.md"
+    status: "complete"
+  - chain_id: "TRACE-AI-OOS"
+    requirement: "REQ-007, REQ-008"
+    plan_phase: "Phase 6"
+    plan_item: "6.3"
+    tasks: ["T051"]
+    files: []
+    status: "pending"
+
+validation:
+  passed: false
+  errors: []
+  warnings:
+    - "The full plan-level T064 acceptance matrix remains incomplete."
+    - "Walk-forward/out-of-sample optimization from T051 is not implemented."
+    - "A real local Ollama model/tool-call probe could not be run because Ollama is unreachable and no model is configured."
+  blocking_issues:
+    - "Do not mark the overall Algoverse AI implementation complete until T051, the remaining T064 scenarios, and real-provider validation are addressed."

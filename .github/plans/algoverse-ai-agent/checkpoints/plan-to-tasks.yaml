@@ -1,0 +1,225 @@
+# Plan-to-Tasks Traceability Checkpoint
+metadata:
+  generated: "2026-11-11"
+  source_plan: ".github/plans/algoverse-ai-agent/plan.md"
+  target_tasks: "Inline task checklist in plan.md"
+
+summary:
+  total_plan_items: 25
+  covered_plan_items: 25
+  missing_plan_items: 0
+  coverage_percentage: 100.0
+  total_tasks_generated: 67
+  orphan_tasks: 0
+
+phases:
+  - phase_id: "Phase-1"
+    phase_name: "Setup and foundational persistence"
+    items:
+      - item_id: "1.1"
+        description: "Add secure AI provider configuration"
+        tasks: [{task_id: "T001", description: "Add client and encryption dependencies"}, {task_id: "T002", description: "Add validated configuration"}, {task_id: "T003", description: "Add provider URL and redaction rules"}]
+      - item_id: "1.2"
+        description: "Add additive AI persistence models"
+        tasks: [{task_id: "T004", description: "Add AI SQLAlchemy models"}, {task_id: "T005", description: "Register AI models"}, {task_id: "T006", description: "Test persistence models"}]
+      - item_id: "1.3"
+        description: "Establish AI service/lifecycle boundaries"
+        tasks: [{task_id: "T007", description: "Create typed AI service package"}, {task_id: "T008", description: "Wire AI lifecycle into FastAPI"}]
+  - phase_id: "Phase-2"
+    phase_name: "Dynamic capability and strategy contracts"
+    items:
+      - item_id: "2.1"
+        description: "Make strategy and condition capabilities discoverable"
+        tasks: [{task_id: "T009", description: "Define canonical condition metadata"}, {task_id: "T010", description: "Refactor evaluator to shared metadata"}, {task_id: "T011", description: "Define backend strategy schema"}, {task_id: "T012", description: "Test compatibility and invalid configs"}]
+      - item_id: "2.2"
+        description: "Add versioned dynamic capability/context APIs"
+        tasks: [{task_id: "T013", description: "Aggregate and version runtime context"}, {task_id: "T014", description: "Add AI capability routes"}, {task_id: "T015", description: "Expose market/options and limitations"}, {task_id: "T016", description: "Test live registry-derived context"}]
+  - phase_id: "Phase-3"
+    phase_name: "Provider, conversation, and controlled orchestration"
+    items:
+      - item_id: "3.1"
+        description: "Implement configurable OpenAI-compatible provider"
+        tasks: [{task_id: "T017", description: "Implement provider adapter"}, {task_id: "T018", description: "Test provider errors and connection"}]
+      - item_id: "3.2"
+        description: "Implement model tool-capability probing"
+        tasks: [{task_id: "T019", description: "Persist tool-call probe status"}, {task_id: "T020", description: "Test unsupported/malformed tool calls"}]
+      - item_id: "3.3"
+        description: "Persist conversations and stream the agent loop"
+        tasks: [{task_id: "T021", description: "Implement conversation service"}, {task_id: "T022", description: "Implement streaming orchestration"}, {task_id: "T023", description: "Add conversation and streaming routes"}, {task_id: "T024", description: "Test multi-turn/tool/cancel flows"}]
+      - item_id: "3.4"
+        description: "Enforce permissions, approval, and audit"
+        tasks: [{task_id: "T025", description: "Implement server-side permissions"}, {task_id: "T026", description: "Persist redacted tool audit"}, {task_id: "T027", description: "Test denied actions and absent live tools"}]
+  - phase_id: "Phase-4"
+    phase_name: "Application tools and strategy authoring"
+    items:
+      - item_id: "4.1"
+        description: "Register safe tools that reuse application services"
+        tasks: [{task_id: "T028", description: "Implement typed tool registry"}, {task_id: "T029", description: "Implement safe application read tools"}, {task_id: "T030", description: "Test tool contracts and provenance"}]
+      - item_id: "4.2"
+        description: "Validate, explain, and create strategy drafts"
+        tasks: [{task_id: "T031", description: "Implement strategy draft services"}, {task_id: "T032", description: "Register gated strategy tools"}, {task_id: "T033", description: "Test validation and immutable drafts"}]
+      - item_id: "4.3"
+        description: "Connect approved drafts to the Strategy Builder"
+        tasks: [{task_id: "T034", description: "Add typed builder handoff"}, {task_id: "T035", description: "Test preview/load/cancel behavior"}]
+  - phase_id: "Phase-5"
+    phase_name: "Backtests, diagnostics, and evidence-based analytics"
+    items:
+      - item_id: "5.1"
+        description: "Add persisted cancellable research jobs"
+        tasks: [{task_id: "T036", description: "Implement job lifecycle"}, {task_id: "T037", description: "Add job APIs and persistence"}, {task_id: "T038", description: "Test job states and recovery"}]
+      - item_id: "5.2"
+        description: "Call existing backtests and retain truthful results"
+        tasks: [{task_id: "T039", description: "Extract reusable backtest services"}, {task_id: "T040", description: "Add backtest/retrieval tools"}, {task_id: "T041", description: "Test provenance and reproducibility"}]
+      - item_id: "5.3"
+        description: "Add actual trade and zero-signal diagnostics"
+        tasks: [{task_id: "T042", description: "Wrap evaluator and data diagnostics"}, {task_id: "T043", description: "Test diagnostic scenarios"}]
+      - item_id: "5.4"
+        description: "Calculate requested metrics from actual trades"
+        tasks: [{task_id: "T044", description: "Implement deterministic analytics"}, {task_id: "T045", description: "Test metrics and edge cases"}]
+  - phase_id: "Phase-6"
+    phase_name: "Bounded optimization and validation"
+    items:
+      - item_id: "6.1"
+        description: "Discover optimizable strategy parameters"
+        tasks: [{task_id: "T046", description: "Declare optimizable metadata"}, {task_id: "T047", description: "Validate search space and budget"}]
+      - item_id: "6.2"
+        description: "Run reproducible optimization trials"
+        tasks: [{task_id: "T048", description: "Implement bounded deterministic trials"}, {task_id: "T049", description: "Add optimization tools and persistence"}, {task_id: "T050", description: "Test trial reproducibility and cancellation"}]
+      - item_id: "6.3"
+        description: "Validate candidates out of sample and rank"
+        tasks: [{task_id: "T051", description: "Implement walk-forward validation"}, {task_id: "T052", description: "Test data splits and ranking"}]
+  - phase_id: "Phase-7"
+    phase_name: "Context-aware Algoverse AI experience"
+    items:
+      - item_id: "7.1"
+        description: "Share current application context"
+        tasks: [{task_id: "T053", description: "Add context store"}, {task_id: "T054", description: "Publish selected page context"}]
+      - item_id: "7.2"
+        description: "Add Algoverse AI chat workspace"
+        tasks: [{task_id: "T055", description: "Add navigation and routes"}, {task_id: "T056", description: "Implement chat interface"}, {task_id: "T057", description: "Implement streaming API client"}]
+      - item_id: "7.3"
+        description: "Add settings, permissions, and instructions"
+        tasks: [{task_id: "T058", description: "Add secure settings APIs"}, {task_id: "T059", description: "Implement settings UI"}, {task_id: "T060", description: "Test masked secrets and permissions"}]
+      - item_id: "7.4"
+        description: "Render structured strategy, backtest, optimization, and trade results"
+        tasks: [{task_id: "T061", description: "Implement result renderers"}, {task_id: "T062", description: "Add rich charts/tables/actions"}, {task_id: "T063", description: "Test structured UI states"}]
+  - phase_id: "Phase-8"
+    phase_name: "Acceptance, documentation, and completion gates"
+    items:
+      - item_id: "8.1"
+        description: "Prove end-to-end capability with acceptance scenarios"
+        tasks: [{task_id: "T064", description: "Test 13 natural-language scenarios"}, {task_id: "T065", description: "Test dynamic registration discovery"}, {task_id: "T066", description: "Test existing API compatibility"}]
+      - item_id: "8.2"
+        description: "Document operation, limitations, and verification"
+        tasks: [{task_id: "T067", description: "Update project documentation"}]
+
+missing_plan_items: []
+orphan_tasks: []
+
+upstream_trace:
+  - plan_item: "1.1"
+    source_requirements: ["REQ-001", "REQ-009", "REQ-011"]
+    tasks: ["T001", "T002", "T003"]
+    full_trace: "REQ-001,REQ-009,REQ-011 → 1.1 → T001-T003"
+  - plan_item: "1.2"
+    source_requirements: ["REQ-002", "REQ-005", "REQ-009", "REQ-010", "REQ-012"]
+    tasks: ["T004", "T005", "T006"]
+    full_trace: "REQ-002,REQ-005,REQ-009,REQ-010,REQ-012 → 1.2 → T004-T006"
+  - plan_item: "1.3"
+    source_requirements: ["REQ-002", "REQ-005", "REQ-012", "REQ-014"]
+    tasks: ["T007", "T008"]
+    full_trace: "REQ-002,REQ-005,REQ-012,REQ-014 → 1.3 → T007-T008"
+  - plan_item: "2.1"
+    source_requirements: ["REQ-003", "REQ-004", "REQ-006", "REQ-014"]
+    tasks: ["T009", "T010", "T011", "T012"]
+    full_trace: "REQ-003,REQ-004,REQ-006,REQ-014 → 2.1 → T009-T012"
+  - plan_item: "2.2"
+    source_requirements: ["REQ-003", "REQ-005", "REQ-010"]
+    tasks: ["T013", "T014", "T015", "T016"]
+    full_trace: "REQ-003,REQ-005,REQ-010 → 2.2 → T013-T016"
+  - plan_item: "3.1"
+    source_requirements: ["REQ-001"]
+    tasks: ["T017", "T018"]
+    full_trace: "REQ-001 → 3.1 → T017-T018"
+  - plan_item: "3.2"
+    source_requirements: ["REQ-001", "REQ-003"]
+    tasks: ["T019", "T020"]
+    full_trace: "REQ-001,REQ-003 → 3.2 → T019-T020"
+  - plan_item: "3.3"
+    source_requirements: ["REQ-002", "REQ-005", "REQ-010", "REQ-012"]
+    tasks: ["T021", "T022", "T023", "T024"]
+    full_trace: "REQ-002,REQ-005,REQ-010,REQ-012 → 3.3 → T021-T024"
+  - plan_item: "3.4"
+    source_requirements: ["REQ-005", "REQ-009", "REQ-011", "REQ-014"]
+    tasks: ["T025", "T026", "T027"]
+    full_trace: "REQ-005,REQ-009,REQ-011,REQ-014 → 3.4 → T025-T027"
+  - plan_item: "4.1"
+    source_requirements: ["REQ-003", "REQ-005", "REQ-006", "REQ-010"]
+    tasks: ["T028", "T029", "T030"]
+    full_trace: "REQ-003,REQ-005,REQ-006,REQ-010 → 4.1 → T028-T030"
+  - plan_item: "4.2"
+    source_requirements: ["REQ-004", "REQ-005", "REQ-006", "REQ-011", "REQ-014"]
+    tasks: ["T031", "T032", "T033"]
+    full_trace: "REQ-004,REQ-005,REQ-006,REQ-011,REQ-014 → 4.2 → T031-T033"
+  - plan_item: "4.3"
+    source_requirements: ["REQ-004", "REQ-013", "REQ-014"]
+    tasks: ["T034", "T035"]
+    full_trace: "REQ-004,REQ-013,REQ-014 → 4.3 → T034-T035"
+  - plan_item: "5.1"
+    source_requirements: ["REQ-005", "REQ-006", "REQ-010", "REQ-012"]
+    tasks: ["T036", "T037", "T038"]
+    full_trace: "REQ-005,REQ-006,REQ-010,REQ-012 → 5.1 → T036-T038"
+  - plan_item: "5.2"
+    source_requirements: ["REQ-005", "REQ-006", "REQ-008", "REQ-012"]
+    tasks: ["T039", "T040", "T041"]
+    full_trace: "REQ-005,REQ-006,REQ-008,REQ-012 → 5.2 → T039-T041"
+  - plan_item: "5.3"
+    source_requirements: ["REQ-006"]
+    tasks: ["T042", "T043"]
+    full_trace: "REQ-006 → 5.3 → T042-T043"
+  - plan_item: "5.4"
+    source_requirements: ["REQ-006", "REQ-008"]
+    tasks: ["T044", "T045"]
+    full_trace: "REQ-006,REQ-008 → 5.4 → T044-T045"
+  - plan_item: "6.1"
+    source_requirements: ["REQ-003", "REQ-007"]
+    tasks: ["T046", "T047"]
+    full_trace: "REQ-003,REQ-007 → 6.1 → T046-T047"
+  - plan_item: "6.2"
+    source_requirements: ["REQ-005", "REQ-007", "REQ-008", "REQ-012"]
+    tasks: ["T048", "T049", "T050"]
+    full_trace: "REQ-005,REQ-007,REQ-008,REQ-012 → 6.2 → T048-T050"
+  - plan_item: "6.3"
+    source_requirements: ["REQ-007", "REQ-008"]
+    tasks: ["T051", "T052"]
+    full_trace: "REQ-007,REQ-008 → 6.3 → T051-T052"
+  - plan_item: "7.1"
+    source_requirements: ["REQ-010", "REQ-013"]
+    tasks: ["T053", "T054"]
+    full_trace: "REQ-010,REQ-013 → 7.1 → T053-T054"
+  - plan_item: "7.2"
+    source_requirements: ["REQ-002", "REQ-010", "REQ-013"]
+    tasks: ["T055", "T056", "T057"]
+    full_trace: "REQ-002,REQ-010,REQ-013 → 7.2 → T055-T057"
+  - plan_item: "7.3"
+    source_requirements: ["REQ-001", "REQ-009", "REQ-011", "REQ-013"]
+    tasks: ["T058", "T059", "T060"]
+    full_trace: "REQ-001,REQ-009,REQ-011,REQ-013 → 7.3 → T058-T060"
+  - plan_item: "7.4"
+    source_requirements: ["REQ-002", "REQ-004", "REQ-008", "REQ-013"]
+    tasks: ["T061", "T062", "T063"]
+    full_trace: "REQ-002,REQ-004,REQ-008,REQ-013 → 7.4 → T061-T063"
+  - plan_item: "8.1"
+    source_requirements: ["REQ-001", "REQ-003", "REQ-004", "REQ-005", "REQ-006", "REQ-007", "REQ-008", "REQ-014"]
+    tasks: ["T064", "T065", "T066"]
+    full_trace: "REQ-001,REQ-003,REQ-004,REQ-005,REQ-006,REQ-007,REQ-008,REQ-014 → 8.1 → T064-T066"
+  - plan_item: "8.2"
+    source_requirements: ["REQ-001", "REQ-003", "REQ-007", "REQ-009", "REQ-011", "REQ-014"]
+    tasks: ["T067"]
+    full_trace: "REQ-001,REQ-003,REQ-007,REQ-009,REQ-011,REQ-014 → 8.2 → T067"
+
+validation:
+  passed: true
+  errors: []
+  warnings:
+    - "Per-user isolation is deferred by explicit user choice; backend permissions remain in scope."

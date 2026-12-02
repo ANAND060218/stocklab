@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "profile_id": "upstox_public_schedule",
+  "profile_name": "Upstox public brokerage charges",
+  "source_url": "https://upstox.com/brokerage-charges/",
+  "copied_date": "2026-11-14",
+  "gst_rate_percent": 18.0,
+  "sebi_per_crore": 10.0,
+  "ipft_per_crore": 0.01,
+  "instruments": {
+    "equity_delivery": {
+      "brokerage": {
+        "fixed_per_order": 20.0
+      },
+      "stt_periods": [
+        {
+          "effective_from": "2024-10-01",
+          "effective_to": "2026-03-31",
+          "buy_percent": 0.1,
+          "sell_percent": 0.1
+        },
+        {
+          "effective_from": "2026-04-01",
+          "effective_to": null,
+          "buy_percent": 0.1,
+          "sell_percent": 0.1
+        }
+      ],
+      "stamp_duty_buy_percent": 0.015,
+      "transaction_periods": {
+        "NSE": [
+          {
+            "effective_from": "2024-10-01",
+            "effective_to": "2026-02-28",
+            "percent": 0.00297
+          },
+          {
+            "effective_from": "2026-03-01",
+            "effective_to": null,
+            "percent": 0.00307
+          }
+        ],
+        "BSE": null
+      },
+      "demat_sell_per_scrip_day": 20.0
+    },
+    "equity_intraday": {
+      "brokerage": {
+        "fixed_per_order": 20.0,
+        "maximum_rate_percent": 0.1
+      },
+      "stt_periods": [
+        {
+          "effective_from": "2024-10-01",
+          "effective_to": "2026-03-31",
+          "buy_percent": 0.0,
+          "sell_percent": 0.025
+        },
+        {
+          "effective_from": "2026-04-01",
+          "effective_to": null,
+          "buy_percent": 0.0,
+          "sell_percent": 0.025
+        }
+      ],
+      "stamp_duty_buy_percent": 0.003,
+      "transaction_periods": {
+        "NSE": [
+          {
+            "effective_from": "2024-10-01",
+            "effective_to": "2026-02-28",
+            "percent": 0.00297
+          },
+          {
+            "effective_from": "2026-03-01",
+            "effective_to": null,
+            "percent": 0.00307
+          }
+        ],
+        "BSE": null
+      }
+    },
+    "equity_futures": {
+      "brokerage": {
+        "fixed_per_order": 20.0,
+        "maximum_rate_percent": 0.05
+      },
+      "stt_periods": [
+        {
+          "effective_from": "2024-10-01",
+          "effective_to": "2026-03-31",
+          "buy_percent": 0.0,
+          "sell_percent": 0.02
+        },
+        {
+          "effective_from": "2026-04-01",
+          "effective_to": null,
+          "buy_percent": 0.0,
+          "sell_percent": 0.05
+        }
+      ],
+      "stamp_duty_buy_percent": 0.002,
+      "transaction_periods": {
+        "NSE": [
+          {
+            "effective_from": "2024-10-01",
+            "effective_to": "2026-02-28",
+            "percent": 0.00173
+          },
+          {
+            "effective_from": "2026-03-01",
+            "effective_to": null,
+            "percent": 0.00183
+          }
+        ],
+        "BSE": [
+          {
+            "effective_from": "2024-10-01",
+            "effective_to": null,
+            "percent": 0.0
+          }
+        ]
+      }
+    },
+    "equity_options": {
+      "brokerage": {
+        "fixed_per_order": 20.0
+      },
+      "stt_periods": [
+        {
+          "effective_from": "2024-10-01",
+          "effective_to": "2026-03-31",
+          "buy_percent": 0.0,
+          "sell_percent": 0.1
+        },
+        {
+          "effective_from": "2026-04-01",
+          "effective_to": null,
+          "buy_percent": 0.0,
+          "sell_percent": 0.15
+        }
+      ],
+      "exercised_option_sell_stt_percent": 0.15,
+      "stamp_duty_buy_percent": 0.003,
+      "transaction_periods": {
+        "NSE": [
+          {
+            "effective_from": "2024-10-01",
+            "effective_to": "2026-02-28",
+            "percent": 0.03503
+          },
+          {
+            "effective_from": "2026-03-01",
+            "effective_to": null,
+            "percent": 0.03553
+          }
+        ],
+        "BSE": [
+          {
+            "effective_from": "2024-10-01",
+            "effective_to": "2026-02-28",
+            "percent": 0.0325
+          },
+          {
+            "effective_from": "2026-03-01",
+            "effective_to": null,
+            "percent": 0.0325
+          }
+        ]
+      }
+    }
+  }
+}

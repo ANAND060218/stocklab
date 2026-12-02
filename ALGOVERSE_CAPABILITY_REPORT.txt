@@ -1,0 +1,856 @@
+STOCKLAB / ALGOVERSE CAPABILITY REPORT
+======================================
+
+Report date: 2026-11-14 13:32 IST
+Purpose: Sendable capability and limitation report for another AI agent or
+developer. This report describes what is implemented, what is limited, what
+is unsupported, and what still needs verification.
+
+IMPORTANT SCOPE NOTE
+--------------------
+This report is based on the current source implementation and the validation
+already performed in this workspace. "Implemented" means the relevant code
+path exists and has passed the recorded focused tests. It does not mean that
+every possible market, broker, strategy, or UI combination has been tested.
+Live broker execution is intentionally not enabled by the AI or paper mode.
+
+CURRENT IMPLEMENTATION AUDIT — 2026-11-14
+-----------------------------------------
+This audit supersedes contradictory status statements in the older sections
+below. Statuses mean:
+- DONE: code path and focused regression evidence are present.
+- PARTIAL: core path exists, but scope/data/semantics have material limits.
+- NOT IMPLEMENTED: no supported end-to-end implementation was found.
+- NOT VERIFIED: source or focused tests are insufficient to establish runtime
+  behavior across the advertised scope.
+
+STRATEGY-BUILD LIFECYCLE
+------------------------
+1. Start a strategy from the Strategy Studio default, a backend template, or
+   an imported AI draft. The default Iron Condor now uses NEAREST_EXPIRY.
+2. Edit the same config through the visual form or JSON editor. Visual updates
+   serialize to JSON; valid JSON updates the form. Invalid JSON text is kept,
+   but its parse exception is swallowed and there is no clear inline
+   parse-error state: PARTIAL.
+3. Normalize editor data into canonical config with
+   frontend/src/utils/strategyBuilder.ts.
+4. Validate through POST /api/ai/strategy/validate; save/update definitions
+   through POST /api/strategies/save and PUT
+   /api/strategies/{id}/definition. These server paths validate before
+   persisting. Reload is supported. Existing explicit expiry selections are
+   preserved.
+5. Run backtests through POST /api/backtest/run-algoverse. The API validates
+   canonical strategy input before engine execution.
+6. Resolve contracts using historical entry time and provider metadata.
+   Same-selector Iron Condor legs resolve in one call from one spot and
+   contract snapshot. Missing legs and mixed resolved expiries block entry.
+7. Review the backtest and optionally deploy it to paper runtime. Multi-leg
+   Algoverse live broker orders are explicitly rejected.
+
+CURRENT STATUS MATRIX
+---------------------
+Capability                                      Status
+Visual Strategy Studio and JSON editing        PARTIAL
+Canonical schema, validation, execution plan   DONE
+Template loading and strategy persistence      DONE
+Entry/exit conditions and registered operators DONE
+Indicator registry and calculations            DONE; data-limited by source
+Historical backtest orchestration              DONE; price/data caveats apply
+Nearest/weekly/monthly/exact option expiry     DONE for resolver path;
+                                                historical snapshot immutability
+                                                and exchange-calendar sourcing
+                                                remain unverified
+Iron Condor common-expiry resolution           DONE in resolver/tests;
+                                                provider availability remains
+                                                a runtime dependency
+Per-leg SL/TP exits                            DONE in engine/focused tests;
+                                                execution prices remain modeled
+Re-entry policy                                PARTIAL; enabled/disabled,
+                                                limits and daily reset exist;
+                                                re-execute not found in engine
+Configured transaction charges and slippage    DONE as models; zero defaults
+                                                mean omitted costs unless rates
+                                                are configured
+Short-option/futures margin                    PARTIAL; configured estimate or
+                                                current Upstox quote, not
+                                                historical exchange margin
+Paper runtime/deployment                        DONE for tested workflows;
+                                                maximum-scale/browser E2E
+                                                unverified
+Algoverse multi-leg live orders                 NOT IMPLEMENTED (blocked by API)
+AI strategy status/reporting                    PARTIAL; no complete
+                                                evidence-linked feature matrix
+
+STRATEGY STUDIO SOURCE MAP
+--------------------------
+- UI and lifecycle: frontend/src/components/AlgoverseStudio.tsx
+- Canonical adapter: frontend/src/utils/strategyBuilder.ts
+- Canonical contract and validation: backend/app/strategies/canonical_schema.py
+- Template registry: backend/app/strategies/algoverse_templates.py
+- Save/deploy/runtime endpoints: backend/app/api/strategies.py
+- Backtest API and legacy templates: backend/app/api/backtest.py
+- Backtest engine: algoverse_unified_engine.py
+- Historical expiry/contracts: backend/app/market_data/upstox_derivatives.py
+- Deployed strategy status UI: frontend/src/pages/Strategies.tsx
+
+NEXT-AGENT WORK QUEUE
+---------------------
+These are recommended follow-up tasks, not work performed by this audit.
+An implementation agent should take one bounded item at a time and preserve
+the current compatibility/safety behavior.
+
+P1 — Strategy Builder input feedback (PARTIAL):
+- Show JSON parse errors inline and prevent save/backtest from using stale
+  visual state while the JSON editor contains invalid text.
+- Add focused UI tests for visual/JSON round-trips, exact expiry selection,
+  AI/template loading, and legacy saved expiry preservation.
+- Acceptance: invalid JSON is visibly identified; no stale strategy can be
+  submitted; valid JSON remains round-trippable; saved explicit expiry values
+  are unchanged.
+
+P1 — Capability evidence contract (PARTIAL):
+- Extend the dynamic strategy capability API with an evidence-linked status
+  for build, validate, save, backtest, expiry resolution, paper deploy, risk
+  controls, and live-order support.
+- Keep descriptions aligned with the actual UI/API/engine implementation and
+  link each status to focused tests.
+- Acceptance: capability output distinguishes DONE, PARTIAL, NOT IMPLEMENTED,
+  and NOT VERIFIED without claiming unsupported behavior.
+
+P2 — Expiry reproducibility (PARTIAL):
+- Persist immutable instrument-master/contract snapshots or a durable
+  content-addressed snapshot reference with resolver/schema version.
+- Verify historical exchange trading dates and holiday-adjusted expiries
+  against authoritative metadata.
+- Acceptance: same config, data, metadata snapshot, and resolver version
+  reproduce identical instrument keys; missing/ambiguous metadata blocks entry.
+
+P2 — Financial realism (PARTIAL):
+- Add explicit nonzero charge-profile selection/visibility and tests for
+  brokerage, taxes, slippage, and margin provenance.
+- Keep current Upstox margin labeled current-only; do not infer historical
+  margin or enable Algoverse live orders as a shortcut.
+- Acceptance: report separates historical/configured/current-provider values
+  and shows unconfigured costs/margin clearly.
+
+P3 — Runtime/UI verification (NOT VERIFIED):
+- Add browser-level end-to-end coverage for build → validate → backtest →
+  save/reload → paper deploy and live status charts.
+- Exercise provider errors, unavailable contracts, and current-day completed
+  candle updates without sending real orders.
+
+FOCUSED VALIDATION RUN FOR THIS UPDATE
+--------------------------------------
+- Backend expiry, canonical contract, and template tests:
+  34 passed, 28 subtests passed.
+- Frontend tests: 19 passed across 6 files.
+- Frontend TypeScript production build: passed.
+- No live trading or broker orders were used.
+- This is not a full backend suite, full app E2E run, or live-provider
+  verification.
+
+
+1. SYSTEM PURPOSE
+-----------------
+
+StockLab is a local React/Vite frontend with a FastAPI/Python backend. Algoverse
+is the primary structured strategy-building, backtesting, deployment, and
+paper-trading engine.
+
+The platform currently supports:
+- Strategy JSON creation and validation.
+- Registered indicators and configurable indicator parameters.
+- Entry and exit conditions.
+- Multi-case strategies with option/futures/equity-style legs where supported
+  by the configured schema.
+- Historical backtesting.
+- Deployment into paper strategy runtimes.
+- Upstox market-data candles and live quotes.
+- Tick-driven paper position marking and P&L refresh.
+- Completed-candle strategy evaluation.
+- AI-assisted strategy discovery, validation, and backtest workflows.
+
+The platform does NOT place live broker orders through AI or paper mode.
+Multi-leg Algoverse strategies cannot be deployed for live broker orders;
+that deploy path explicitly rejects live mode. Any separate supported live
+execution path is not a capability of the Algoverse strategy builder.
+
+
+2. CANONICAL AI CONTEXT
+-----------------------
+
+The AI context is generated dynamically; it is not maintained as one manually
+edited static document.
+
+Primary builder:
+  backend/app/ai/context.py
+
+Primary API:
+  GET /api/ai/context
+  GET /api/ai/capabilities
+
+Related APIs:
+  GET /api/ai/strategy-schema
+  GET /api/ai/indicators
+  GET /api/ai/conditions
+  GET /api/ai/tools
+
+Primary AI discovery tool:
+  get_application_context
+  backend/app/ai/tools.py
+
+The context currently includes:
+- Application name and single-operator mode.
+- Whether live-order tools are available (currently false).
+- Strategy schema and schema version.
+- Condition operators and condition fields.
+- Leg fields.
+- Strategy templates.
+- Indicator registry metadata.
+- Supported instruments/timeframes.
+- Upstox instrument symbols.
+- Provider/data-quality notes.
+- High-level application capabilities.
+- Registered AI tool names.
+
+PowerShell export:
+  Invoke-WebRequest http://localhost:8000/api/ai/context `
+    -OutFile stocklab-ai-context.json
+
+The exported JSON is the best machine-readable handoff artifact. This text
+file is the human-readable interpretation of that context.
+
+
+3. STRATEGY JSON AND VALIDATION
+-------------------------------
+
+Source:
+  backend/app/strategies/canonical_schema.py
+  frontend/src/utils/strategyBuilder.ts
+  frontend/src/components/AlgoverseStudio.tsx
+
+STATUS: DONE FOR CANONICAL CONTRACT; BUILDER UX PARTIAL
+
+Implemented:
+- Canonical version-1 strategy JSON schema shared by UI, AI, save, and backtest
+  endpoints.
+- Required top-level fields: instrument, timeframe, cases.
+- Visual strategy editor with JSON editing and template/AI draft loading.
+- Canonical config normalization before validation, saving, and backtesting.
+- Save, update, and reload flows for strategy definitions.
+- Server-side canonical validation before definition persistence and before
+  Algoverse backtest execution.
+- Execution-plan generation through the AI strategy API.
+- Indicator configuration normalization.
+- Validation of unknown top-level fields.
+- Validation of supported timeframes.
+- Validation of non-empty cases.
+- Validation of entry_when and exit_when arrays.
+- Validation of configured indicator references.
+- Validation of candle/time fields.
+- Validation of condition operators and RHS types.
+- Validation of numeric RHS values.
+- Validation of BETWEEN and OUTSIDE upper values.
+- Validation of condition joins (AND/OR).
+- Validation of non-negative offsets/lookbacks.
+- Validation of option action (Buy/Sell).
+- Validation of option type (CE/PE).
+- Validation of strike selection (ATM, OTM 1-5, ITM 1-5).
+- Expiry selection validation, including NEAREST_EXPIRY and exact-date syntax.
+- Normalized indicator configuration returned for valid strategies.
+- Explicit rejection of unsupported fields and operators.
+
+BUILDER LIMITATIONS:
+- Invalid JSON text is retained while parse errors are silently caught; the UI
+  does not currently show an inline syntax error. This can leave the visible
+  JSON and visual form out of sync until valid JSON is entered.
+- Save and backtest return validation feedback, but the execution-plan API is
+  not part of the standard visual-builder submit path.
+- Dynamic expiry choices depend on provider metadata being available. Exact
+  expiry persists as EXACT_EXPIRY:YYYY-MM-DD in the canonical leg field.
+- Canonical schema version remains 1; resolver version is reported separately.
+
+SUPPORTED TIMEFRAMES
+--------------------
+1m, 3m, 5m, 10m, 15m, 30m, 1h, 1d
+
+PRICING VALIDATION NOTE
+-----------------------
+The AI strategy validator currently accepts only historical pricing for
+strategy backtests. The lower-level engine also has a theoretical pricing
+mode, but the AI backtest validation intentionally does not treat arbitrary
+pricing modes as historical backtests.
+
+
+4. CONDITIONS AND OPERATORS
+---------------------------
+
+Source:
+  backend/app/strategies/condition_registry.py
+
+STATUS: IMPLEMENTED
+
+The condition registry supports canonical operators and aliases for:
+- Greater than: >
+- Less than: <
+- Greater than or equal: >=
+- Less than or equal: <=
+- Equal: ==
+- Not equal: !=
+- Crosses above
+- Crosses below
+- Between
+- Outside
+- Rising
+- Falling
+
+Also implemented:
+- Operator metadata.
+- Operator aliases.
+- RHS type metadata.
+- Central evaluator dispatch.
+- Explicit failure for unknown operators.
+- Strategy validation against the same registry used by evaluation.
+
+IMPORTANT:
+The validator and engine now share the canonical operator registry. An
+unknown operator must not silently evaluate as true.
+
+LIMITATIONS:
+- Complex custom expressions are not a general-purpose programming language.
+- Arbitrary user-defined operators are not supported unless registered in the
+  backend.
+- Multi-condition behavior must follow the supported condition schema.
+- A condition being accepted by JSON validation does not guarantee that the
+  market data required by that condition exists for every instrument.
+
+
+5. INDICATORS
+-------------
+
+Sources:
+  backend/app/indicators/registry.py
+  backend/app/indicators/engine.py
+
+STATUS: IMPLEMENTED REGISTRY AND CALCULATION ENGINE
+
+The registry provides metadata, parameter ranges, categories, outputs, and
+data-quality requirements for the configured indicator types.
+
+Moving averages:
+- EMA
+- SMA
+- WMA
+- HMA
+- DEMA
+- TEMA
+- VWMA
+
+Momentum:
+- RSI
+- MACD
+- Stochastic RSI
+- Stochastic
+- CCI
+- Williams %R
+- ROC
+- Momentum
+- TSI
+- Ultimate Oscillator
+- Awesome Oscillator
+- TRIX
+- Fisher
+- ADX
+- AROON
+
+Volatility:
+- ATR
+- Bollinger Bands
+
+Trend:
+- Supertrend
+- Ichimoku
+- Parabolic SAR
+- Chandelier
+- KAMA
+
+Volume/order-flow:
+- VWAP
+- Anchored VWAP
+- OBV
+- MFI
+- CMF
+- Accumulation/Distribution
+- Volume ROC
+- Volume SMA
+- Volume EMA
+- Relative Volume
+- Volume Profile POC
+- Cumulative Volume Delta
+- Bid/Ask Bid Volume
+
+Price action:
+- Traditional, Fibonacci, Camarilla, Woodie, and Demark pivots
+- CPR pivot
+- Previous day/week/month high
+- Opening Range 5m/15m high
+- Fibonacci retracement
+- Swing structure
+- Fair value gap
+- Break of structure
+- Order block
+- Supply/demand
+
+Indicator capabilities:
+- Parameter schemas.
+- Output labels.
+- Aliases.
+- Indicator configuration normalization.
+- Main-chart and separate-panel output support.
+- Strategy condition references to configured outputs.
+- UI indicator panels.
+- Synchronized visible range and crosshair behavior.
+
+DATA QUALITY LIMITATIONS
+------------------------
+Some indicators require more than ordinary OHLC data:
+- OHLCV indicators require reliable volume.
+- Some index volume can be unavailable or represented by a futures proxy.
+- Bid/ask indicators require live order-book data.
+- Cumulative volume/order-flow calculations depend on available trade/order data.
+- Anchored VWAP needs an anchor configuration.
+- Historical option prices and Greeks may be unavailable.
+
+An indicator can therefore be "implemented" mathematically while still being
+"data limited" for a particular instrument or historical range.
+
+
+6. HISTORICAL CANDLES AND LIVE CANDLE HANDLING
+----------------------------------------------
+
+Source:
+  backend/app/execution/strategy_runtime.py
+
+STATUS: IMPLEMENTED
+
+Implemented:
+- Historical candle retrieval.
+- Intraday candle retrieval.
+- Historical/intraday frame merging.
+- Filtering to completed candles.
+- Support for current-day completed candles.
+- Strategy evaluation based on the latest completed candle.
+- Candle persistence for strategy detail charts.
+- Live candle snapshots in strategy detail responses.
+- 1m and 5m runtime scheduling paths.
+- Candle event subscription.
+- Fallback reconciliation polling.
+
+BEHAVIOR:
+- Indicators and conditions are evaluated on completed candles.
+- They are not recalculated on every price tick.
+- A currently forming candle is excluded from signal evaluation.
+- The latest closed candle is eligible for live entry evaluation.
+
+LIMITATION:
+There can be provider, event-bus, database, worker, or UI latency between a
+candle closing and its signal appearing. The signal timestamp is persistence/
+evaluation time; source_candle_time identifies the candle that caused it.
+
+
+7. PAPER TRADING RUNTIME
+------------------------
+
+Source:
+  backend/app/execution/strategy_runtime.py
+
+STATUS: IMPLEMENTED
+
+Implemented:
+- Strategy deployment in paper mode.
+- Independent runtime state per deployed strategy.
+- Multiple strategies running concurrently.
+- Candle-event scheduling.
+- Tick-event subscription.
+- Paper order creation.
+- Paper trade persistence.
+- Paper position persistence/snapshots.
+- Realized P&L.
+- Unrealized P&L.
+- Position quantity and direction.
+- Entry and exit processing.
+- Strategy pause/stop/resume lifecycle.
+- Strategy detail WebSocket updates.
+- Signal, order, and trade history.
+- Signal provenance/source candle time.
+- Chart markers using source candle timestamps.
+- Same-candle exit/re-entry prevention.
+
+CURRENT RUNTIME LIMITS
+----------------------
+Configured limits from backend/app/core/config.py:
+- Maximum configured strategies: 20.
+- Maximum concurrent strategy evaluations: 4.
+- CPU workers: 3.
+- I/O workers: 8.
+- Worker queue capacity: 32.
+- Fallback reconciliation polling: 30 seconds.
+
+These are application configuration limits, not a guarantee of unlimited
+throughput. Actual capacity depends on CPU, database, provider latency,
+number of indicators, candle history size, and tick frequency.
+
+SIMULTANEOUS STRATEGIES
+-----------------------
+Strategies are isolated by strategy deployment/runtime identity. Strategies
+with the same symbol/timeframe can reuse market snapshots, while evaluation
+work is bounded by the concurrency semaphore and worker pools.
+
+Live ticks update paper marking/P&L. They do not normally cause a new completed
+candle strategy signal on every tick.
+
+
+8. OPTION PRICING AND ORDER PRICES
+----------------------------------
+
+STATUS: PARTIAL; DIFFERENT BY WORKFLOW
+
+Implemented:
+- Historical backtests can resolve listed derivative contracts and retrieve
+  their historical premiums through the Upstox derivative-data provider.
+- Contract metadata (key, expiry, strike, lot size, metadata source/hash, and
+  resolver version) is attached to resolved backtest legs.
+- Paper runtime option prices use theoretical premium estimates for supported
+  Algoverse option legs; this is not a guaranteed executable broker quote.
+- Position UI distinguishes option premium from the underlying spot price.
+
+NOT IMPLEMENTED / LIMITED:
+- Exchange/broker execution quality, order-book depth, queue priority, and
+  guaranteed fills are not simulated.
+- Live Upstox basket margin quotes are current quotes, not historical margin.
+- Historical option contract/candle coverage depends on provider availability.
+- A current provider quote must not be described as a historical price or
+  historical margin.
+
+
+9. STOPS, TARGETS, RISK, AND TRANSACTION MODEL
+-----------------------------------------------
+
+STATUS: PARTIAL; CORE SIMULATED CONTROLS ARE IMPLEMENTED
+
+Implemented:
+- Independent per-leg stop-loss and take-profit exit evaluation in the
+  backtest engine; closed legs are recorded while other legs can remain open.
+- Case-level stop-loss and take-profit handling.
+- Daily transaction limit checks.
+- Daily profit/loss limit checks.
+- Risk-based entry rejection.
+- Position lifecycle handling.
+- Per-leg exit reasons, partial exits, and realized leg P&L are included in
+  trade results.
+- Percentage slippage is applied adversely to entry/exit modeled fills.
+- Configurable brokerage, exchange charges, GST, STT, SEBI, stamp duty, and
+  other charges are calculated by backend/app/backtest/financial.py.
+- Margin is explicitly reported as configured, approximate/unconfigured, or
+  current provider quote; it is not silently claimed as historical broker
+  margin.
+
+LIMITATIONS:
+- Empty transaction-cost configuration means modeled charges are zero; actual
+  broker rates must be supplied/configured for realistic estimates.
+- Percentage slippage is a model, not historical bid/ask or order-book
+  execution.
+- Unconfigured short-option/futures legs are called out rather than assigned a
+  fabricated historical margin.
+- Upstox current basket margin can be unavailable or rejected for invalid
+  instrument identifiers and cannot establish historical affordability.
+- Real exchange fill behavior is not simulated.
+
+
+10. RE-ENTRY AND RE-EXECUTION
+-----------------------------
+
+STATUS: RE-ENTRY PARTIAL; RE-EXECUTE NOT VERIFIED/NOT IMPLEMENTED
+
+The engine consumes reentry_policy fields for enabled/disabled behavior,
+maximum re-entries, and cooldown candles. Focused tests cover disabled
+re-entry and a per-trading-day re-entry limit reset. Same-candle exit and
+immediate re-entry are prevented.
+
+The legacy re_execute feature flag is not found in the execution path. Do not
+advertise it as working until its intended semantics are implemented and
+tested. Re-entry also remains subject to daily limits and strategy entry
+conditions; it is not an unconditional reopen.
+
+
+11. BACKTESTING
+---------------
+
+STATUS: IMPLEMENTED WITH LIMITATIONS
+
+Implemented:
+- Algoverse backtest path.
+- Strategy JSON validation before execution.
+- Historical candle evaluation.
+- Entry/exit simulation.
+- Indicator calculation over historical candles.
+- Multiple cases and legs according to supported schema.
+- Backtest result reporting.
+- Deployment of completed backtests into paper mode.
+- Bounded optimization trials through the existing backtest engine.
+
+REMOVED:
+- Pine Chart Lab was removed from the Backtest page.
+- Backtest UI focus is now Algoverse.
+
+LIMITATIONS:
+- Backtests are only as accurate as the historical data.
+- Historical derivative contract/candle data may be unavailable from Upstox;
+  missing prices block execution rather than receiving fabricated fills.
+- Backtests with historical derivative data use historical contract prices;
+  theoretical premiums apply to workflows that do not have historical option
+  candles and to paper strategy marking.
+- Transaction charges are calculated only when nonzero rates are configured.
+- Short-leg/futures margin is estimated only when configured or quoted from
+  the current provider; no historical broker margin is asserted.
+- Expiry resolution is versioned and records provider metadata provenance,
+  but the provider snapshot is not immutably archived for later replay.
+- In-sample optimization is not out-of-sample validation.
+- Entry/exit simulation is not an exchange matching engine; validate fill
+  timing assumptions for any strategy using intrabar execution rules.
+
+
+12. LIVE PAPER SIGNAL TIMING
+----------------------------
+
+STATUS: IMPLEMENTED WITH EXPECTED LATENCY
+
+Signal timing fields:
+- Signal persistence/evaluation time: when backend processing saved the signal.
+- source_candle_time: completed candle that caused the signal.
+- Chart marker time: source candle time.
+- Text timestamps and chart axes: formatted for Asia/Kolkata/IST.
+
+Implemented fixes:
+- Removed inconsistent synthetic +19,800 timestamp handling.
+- Standardized candle, marker, trade, order, and signal epoch handling.
+- Added IST formatting to main and indicator charts.
+- Prevented exit and immediate re-entry on the same candle.
+- Added tick-driven P&L/premium refresh.
+
+EXPECTED DIFFERENCE:
+The signal time can differ from source candle time because a signal is
+persisted after the candle closes and runtime processing completes. This is
+not necessarily a data error.
+
+
+13. CHARTS AND UI
+-----------------
+
+STATUS: IMPLEMENTED
+
+Implemented:
+- Live strategy chart.
+- Persisted candles.
+- Configured indicator overlays.
+- Separate indicator panels.
+- Main/indicator visible-range synchronization.
+- Main/indicator crosshair synchronization.
+- Signal arrows and trade markers.
+- Stable fixed-width price formatting.
+- Fixed two-decimal market price display.
+- IST chart-axis formatting.
+- Tick-driven paper P&L/premium updates.
+- Market Terminal live candle alignment.
+- Strategy detail tabs for trades, orders, and signals.
+
+LIMITATIONS:
+- A chart can only display data returned by the backend/provider.
+- An indicator panel can be mathematically valid but empty when insufficient
+  history or required volume/order-book data is unavailable.
+- Historical strategies created before timestamp changes may need backend
+  restart and detail refresh.
+- UI refresh speed is bounded by WebSocket delivery, React rendering,
+  database updates, and provider tick frequency.
+
+
+14. AI AGENT TOOLS
+------------------
+
+Source:
+  backend/app/ai/tools.py
+
+STATUS: IMPLEMENTED, READ-ONLY FOR LIVE TRADING
+
+The AI tool layer includes application-context discovery and tools for
+supported market/strategy workflows, including:
+- Application context.
+- Indicator registry.
+- Strategy templates.
+- Market quotes/candles.
+- Supported fundamentals/news.
+- Option chains/expiries where provider data exists.
+- Persisted portfolio snapshots.
+- Paper positions/trades.
+- Deployed strategy summaries.
+- Strategy validation.
+- Backtest workflows.
+- Bounded optimization using the existing backtest engine.
+
+SAFETY LIMITATIONS:
+- AI cannot place live broker orders.
+- AI cannot claim a backtest or validation ran unless a tool returned results.
+- AI should not invent prices, metrics, thresholds, or unsupported capabilities.
+- Tool results and provider availability are authoritative over static hints.
+
+
+15. AI CONTEXT QUALITY GAPS
+---------------------------
+
+CURRENT STATUS: PARTIAL
+
+The dynamic context correctly exposes schema, indicators, operators, tools,
+timeframes, and broad limitations, and the canonical schema publishes a
+coarse capability registry. It still does not provide a complete
+evidence-linked status matrix for every builder/runtime feature.
+
+Recommended additions:
+- Explicit per-feature evidence/source locations.
+- Runtime observability:
+  last evaluation time, last completed candle time, evaluation latency,
+  queue depth, skipped/coalesced tick count.
+- Explicit option pricing status per instrument/leg.
+- Explicit transaction-cost/slippage status.
+- Explicit per-leg stop/target enforcement status.
+- Explicit re-entry/re-execute status.
+- Provider data-quality status for volume, derivatives, Greeks, and order book.
+- Test coverage links/results for each advertised capability.
+- Consistent status vocabulary across the API, report, and AI prompts.
+
+
+16. VERIFIED VALIDATION ALREADY COMPLETED
+------------------------------------------
+
+Recorded validation:
+- 2026-11-14 targeted backend expiry, canonical contract, and template tests:
+  34 passed, 28 subtests passed.
+- 2026-11-14 frontend tests: 19 passed across 6 files.
+- 2026-11-14 frontend TypeScript production build passed.
+- Older recorded indicator/backend/smoke results below this snapshot are not a
+  substitute for a fresh full backend suite.
+
+Important regression coverage includes:
+- Unknown operator rejection.
+- Supported expiry selection, expiry validation, nearest listed contract,
+  common Iron Condor expiry, missing-leg rejection, repeated snapshot
+  resolution, and legacy expiry preservation.
+- Per-leg stop exits that leave other legs open.
+- Configured transaction-cost accounting and margin provenance.
+- Live latest-completed-candle entry (in prior focused test runs).
+- Market-price formatting.
+- Chart range/crosshair synchronization.
+
+These results do not replace a fresh end-to-end live-data verification after
+backend restart and redeployment.
+
+
+17. NOT YET VERIFIED OR REQUIRING FOLLOW-UP
+-------------------------------------------
+
+The following should be treated as pending verification:
+- Fresh backend restart after timestamp changes.
+- 5-minute strategy behavior using current-day completed candles.
+- Exact live provider delay between candle close and signal persistence.
+- High tick-rate behavior with four or more simultaneously active strategies.
+- Database/worker pressure under the configured maximum of 20 strategies.
+- Every indicator on every supported instrument.
+- Historical option data availability for each requested derivative.
+- Immutable historical Upstox instrument-master snapshots and exact exchange
+  holiday-calendar correctness for repeat backtests.
+- Exact-expiry UI interaction and saved-strategy compatibility through
+  browser-level end-to-end tests.
+- All per-leg exit trigger types and ambiguous intrabar fill scenarios.
+- Re-entry cooldown edge cases; the legacy re_execute flag has no confirmed
+  engine implementation.
+- Cost-rate configuration against current broker schedules and realistic
+  slippage/margin calibration.
+- Full browser/E2E validation across every strategy page.
+
+
+18. FINAL STATUS SUMMARY
+------------------------
+
+COMPLETED / IMPLEMENTED:
+- Strategy Studio visual/JSON editor, templates, validation, save/reload.
+- Versioned canonical strategy schema and execution-plan API.
+- Supported condition operators.
+- Registered indicator calculations and metadata.
+- Historical and completed-candle processing.
+- Nearest, weekly, monthly, next-month and exact expiry selection; common
+  expiry resolution for Iron Condor option legs.
+- Independent per-leg SL/TP evaluation in the backtest engine.
+- Configurable transaction-cost and percentage-slippage calculations.
+- Basic policy-driven re-entry controls.
+- Live-data paper strategy deployment.
+- Independent multi-strategy runtime.
+- Tick-driven paper P&L refresh.
+- Paper orders, trades, positions, and signals.
+- Timestamp normalization and IST display.
+- Synchronized charts and indicator panels.
+- Algoverse-only Backtest UI.
+- AI context discovery and read-only AI tools.
+
+PARTIAL / LIMITED:
+- Strategy Studio invalid-JSON feedback and builder E2E coverage.
+- Paper option prices (theoretical, not guaranteed executable quotes).
+- Historical derivative provider availability and immutable snapshots.
+- Volume/order-flow indicators when source data is incomplete.
+- Charge/slippage calibration and short-option/futures margin.
+- Re-entry policy coverage beyond the tested basic limits.
+- Tick-to-signal latency observability.
+- Complete AI capability status reporting.
+
+NOT IMPLEMENTED / DISABLED:
+- AI live broker order placement.
+- Live broker orders for multi-leg Algoverse strategies.
+- Legacy re_execute behavior in the strategy engine.
+- Guaranteed live Upstox option-contract premium execution.
+
+UNTESTED OR NEEDS FRESH VERIFICATION:
+- Full end-to-end coverage of all indicators and instruments.
+- Maximum-scale runtime behavior.
+- Every provider/data-quality combination.
+- Post-restart verification of all current-day 5m charts/signals/timestamps.
+
+
+19. FILES TO SEND TO ANOTHER AI AGENT
+--------------------------------------
+
+Machine-readable context:
+  Export from GET /api/ai/context as stocklab-ai-context.json
+
+Human-readable report:
+  ALGOverse_CAPABILITY_REPORT.txt
+
+Core context and schema:
+  backend/app/ai/context.py
+  backend/app/ai/strategy.py
+  backend/app/ai/tools.py
+  backend/app/api/ai.py
+
+Core strategy behavior:
+  backend/app/strategies/condition_registry.py
+  algoverse_unified_engine.py
+  backend/app/execution/strategy_runtime.py
+
+Indicator behavior:
+  backend/app/indicators/registry.py
+  backend/app/indicators/engine.py
+
+Runtime configuration:
+  backend/app/core/config.py
+
+Paper smoke strategy:
+  paper_trade_smoke_test.json
+
+END OF REPORT

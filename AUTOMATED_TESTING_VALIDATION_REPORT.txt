@@ -1,0 +1,493 @@
+STOCKLAB AUTOMATED TESTING AND END-TO-END VALIDATION REPORT
+============================================================
+
+Date: 2026-11-13
+Scope: Strategy Builder, Algoverse validation, indicators, conditions,
+       templates, paper runtime, market-data boundaries, and frontend tests.
+
+FINAL RESULT
+------------
+Backend:
+  PASS - 196 tests passed
+  38 unittest subtests passed
+  1 pre-existing Pydantic deprecation warning
+  Runtime: 135.13 seconds
+
+Frontend:
+  PASS - 15 tests passed across 5 test files
+  Production TypeScript/Vite build passed
+
+Focused new/regression suite:
+  PASS - 25 tests passed
+
+Indicator parameterized coverage:
+  PASS - 55 cases passed
+  Includes every registered indicator type.
+
+No live broker orders were enabled or used.
+
+
+1. TEST INFRASTRUCTURE INVENTORY
+--------------------------------
+
+Backend framework:
+  pytest through:
+    backend\.venv\Scripts\python.exe -m pytest
+
+Existing backend test areas:
+  backend/tests/test_indicator_engine.py
+  backend/tests/test_algoverse_templates.py
+  backend/tests/test_algoverse_capital.py
+  backend/tests/test_strategy_runtime.py
+  backend/tests/test_strategy_runtime_safety.py
+  backend/tests/test_live_candles.py
+  backend/tests/test_upstox_feed.py
+  backend/tests/test_upstox_history_cache.py
+  backend/tests/test_ai_agent.py
+  backend/tests/test_ai_api.py
+  backend/tests/test_ai_jobs.py
+  backend/tests/test_option_chain_analytics.py
+  backend/tests/test_price_action_indicators.py
+  backend/tests/test_fundamentals.py
+  backend/tests/test_workload_manager.py
+  backend/tests/test_websocket_manager.py
+
+New backend tests:
+  backend/tests/test_condition_registry_comprehensive.py
+  backend/tests/test_indicator_registry_coverage.py
+
+Frontend framework:
+  Vitest through:
+    npm test
+
+Existing frontend tests:
+  src/utils/marketPrice.test.ts
+  src/components/ChartTimeScaleSync.test.ts
+  src/indicators.test.ts
+  src/pages/OptionChain.test.ts
+  src/services/api.test.ts
+
+
+2. REGISTERED INDICATOR INVENTORY
+---------------------------------
+
+The registry currently contains 52 indicator types:
+
+Moving averages:
+  EMA, SMA, WMA, HMA, DEMA, TEMA, VWMA
+
+Momentum:
+  RSI, MACD, STOCH_RSI, STOCH, CCI, WILLIAMS_R, ROC, MOMENTUM,
+  TSI, ULTIMATE, AWESOME, TRIX, FISHER, ADX, AROON
+
+Volatility:
+  ATR, BOLLINGER
+
+Trend:
+  SUPERTREND, ICHIMOKU, PSAR, CHANDELIER, KAMA
+
+Volume/order flow:
+  VWAP, ANCHORED_VWAP, OBV, MFI, CMF, ADL, VOLUME_ROC,
+  VOLUME_SMA, VOLUME_EMA, RVOL, VOLUME_PROFILE, CVD,
+  BID_ASK_IMBALANCE
+
+Price action:
+  PIVOT_POINTS, CPR, PREVIOUS_LEVELS, OPENING_RANGE, FIBONACCI,
+  SWING_STRUCTURE, FAIR_VALUE_GAP, STRUCTURE_EVENTS, ORDER_BLOCKS,
+  SUPPLY_DEMAND
+
+Coverage added:
+- Every registered indicator has metadata validation.
+- Every registered indicator has a parameterized default-configuration case.
+- Every calculated indicator is checked for non-empty output and full input
+  alignment.
+- Unsupported/live-only indicators are checked for explicit status.
+- Missing volume is checked for an explicit unavailable status.
+
+Explicit data-status classifications:
+- CVD: unsupported; requires classified trade prints.
+- BID_ASK_IMBALANCE: live/order-book-only; no historical OHLCV series.
+- VOLUME_PROFILE visible-range mode: unsupported because visible range is not
+  sent to the candle calculation endpoint.
+- VOLUME_PROFILE session mode: approximate because candle volume is distributed
+  across the candle range.
+- ORDER_BLOCKS and SUPPLY_DEMAND: rule_based.
+- ANCHORED_VWAP without an anchor: needs_configuration.
+
+
+3. CONDITION ENGINE INVENTORY
+-----------------------------
+
+Source:
+  backend/app/strategies/condition_registry.py
+
+Supported operators covered:
+  >
+  <
+  >=
+  <=
+  ==
+  !=
+  CROSSES_ABOVE
+  CROSSES_BELOW
+  BETWEEN
+  OUTSIDE
+  RISING
+  FALLING
+
+Coverage added:
+- Numeric comparisons.
+- Equality boundary.
+- Crosses above/below with previous values.
+- Between/outside ranges.
+- Rising/falling history.
+- Operator metadata completeness.
+- Unknown operator returns None rather than true.
+- NaN values never evaluate as true.
+
+Important production fix:
+  backend/app/strategies/condition_registry.py
+
+The evaluator now rejects non-finite current and previous values before
+comparison. This prevents unavailable indicator data from accidentally
+triggering a condition, especially the != operator and trend operators.
+
+Still requiring deeper coverage:
+- Full engine-level tests for every combination of lhs_offset, rhs_offset,
+  lookback, nested children, and AND/OR groups.
+- Indicator-versus-indicator evaluation through the complete strategy engine
+  for every operator.
+
+
+4. STRATEGY SCHEMA AND CONFIGURATION
+------------------------------------
+
+Source:
+  backend/app/ai/strategy.py
+
+Validated top-level fields include:
+  id, name, description, run_name, folder, instrument, strategy_type,
+  timeframe, pricing_mode, from_date, to_date, days, capital, slippage,
+  features, trading_window, risk_management, cases, indicator_config,
+  strategy_metadata
+
+Validated case fields include:
+  case_id, name, entry_when, exit_when, legs, stop_loss_pct,
+  take_profit_pct
+
+Validated leg fields include:
+  leg_id, segment, action, expiry, strike_selection, option_type, lots,
+  stop_loss_pct, take_profit_pct
+
+Supported option action:
+  Buy, Sell
+
+Supported option type:
+  CE, PE
+
+Supported strike selections:
+  ATM, OTM 1-5, ITM 1-5
+
+Supported strategy timeframes:
+  1m, 3m, 5m, 10m, 15m, 30m, 1h, 1d
+
+Existing coverage:
+- Unknown fields are rejected.
+- Required fields are checked.
+- Invalid indicator references are rejected.
+- Invalid operator references are rejected.
+- Invalid leg values are rejected.
+- Invalid timeframe is rejected.
+- Indicator settings are normalized.
+
+
+5. STRATEGY TEMPLATE INVENTORY
+------------------------------
+
+The existing template suite contains 21 templates:
+
+  long_call
+  long_put
+  short_call
+  short_put
+  long_straddle
+  short_straddle
+  long_strangle
+  short_strangle
+  bull_call_spread
+  bear_put_spread
+  bull_put_spread
+  bear_call_spread
+  iron_condor
+  iron_butterfly
+  call_butterfly
+  put_butterfly
+  calendar_spread
+  diagonal_spread
+  ratio_spread
+  jade_lizard
+  broken_wing_butterfly
+
+Existing coverage:
+- Template IDs are complete and unique.
+- Template metadata leg counts match actual legs.
+- Entry and exit conditions exist.
+- Condition IDs are unique.
+- Legs are option legs with positive lots.
+- Calendar and diagonal expiries are distinct.
+- Risk acknowledgement is required for unlimited/asymmetric risk templates.
+- Templates are copied before API exposure.
+- Risk-acknowledgement templates are rejected without acknowledgement.
+
+Remaining gap:
+- Every template has not yet been executed against a complete real
+  historical derivative dataset in automated tests. Provider availability
+  remains a prerequisite.
+
+
+6. RISK AND FINANCIAL CALCULATION COVERAGE
+------------------------------------------
+
+Covered by existing tests:
+- Capital rejection when premium exceeds available capital.
+- Capital requirement recording.
+- Daily loss limit closure.
+- Maximum drawdown relative to high-water mark.
+- Missing historical derivative prices fail explicitly without estimates.
+- Strategy entry rejection records a reason.
+- Basic option trade lifecycle with a controlled derivative-data double.
+
+Implemented but not yet comprehensively covered:
+- Long and short P&L across all supported segment types.
+- Options multi-leg net P&L across all leg combinations.
+- Futures P&L.
+- Partial exits.
+- Lot-size calculations across instruments.
+- Brokerage and statutory charges.
+- Slippage sensitivity.
+- Margin calculations.
+- Net P&L after all costs.
+- Profit factor.
+- Sharpe ratio.
+- Sortino ratio.
+- Win rate across mixed open/closed trade states.
+
+Known implementation limitations from the capability audit:
+- Transaction costs are currently not included in Algoverse results.
+- Slippage and exchange fill behavior are not fully modeled.
+- Broker margin for short legs and futures is not modeled.
+- Per-leg stop-loss/take-profit enforcement is not independent; case-level
+  stops are used by the engine.
+- Theoretical Black-Scholes pricing is not actual historical contract
+  execution.
+
+These are capability gaps, not test failures.
+
+
+7. MARKET DATA AND MOCK/DUMMY DATA AUDIT
+----------------------------------------
+
+Covered:
+- Upstox historical/intraday candle paths are mocked in tests only at the
+  boundary, with deterministic frames.
+- Single-day intraday selection is tested.
+- Closed-session fallback is tested.
+- Historical/intraday candle merge behavior is tested.
+- Duplicate timestamps prefer the intraday candle.
+- Missing historical derivative prices produce an explicit HTTP 422 path.
+- No estimate is silently substituted in that missing-contract test.
+
+Known data limitations:
+- Historical option prices and Greeks may be unavailable.
+- Index volume may be unavailable or represented by a futures proxy.
+- CVD requires trade prints with aggressor-side classification.
+- Bid/ask imbalance requires live order-book data.
+- Theoretical option pricing exists as a labeled paper/backtest mode and must
+  not be represented as real historical contract execution.
+
+Remaining audit work:
+- A complete static scan of every production module for hardcoded demo values,
+  random market values, and static portfolio fallbacks is not yet automated.
+- A production-path test matrix for every provider failure mode is not yet
+  complete.
+
+
+8. PAPER RUNTIME AND API/UI COVERAGE
+------------------------------------
+
+Existing coverage:
+- Candle frame merging.
+- Completed-candle strategy result caching.
+- Candle event coalescing.
+- Strategy runtime safety tests.
+- Live candle filtering.
+- Upstox feed and history boundary tests.
+- WebSocket manager tests.
+- Frontend API service tests.
+- Chart synchronization tests.
+- Market price formatting tests.
+- Option-chain UI tests.
+
+Implemented runtime behaviors:
+- Candle-event strategy evaluation.
+- Tick-event paper position marking.
+- Realized and unrealized P&L snapshots.
+- Paper order/trade/position persistence.
+- Current completed-candle entry.
+- Same-candle exit/re-entry prevention.
+- Source candle timestamps for markers.
+- IST chart and textual timestamp formatting.
+
+Not yet fully automated end-to-end:
+  Strategy Builder UI
+    -> strategy JSON
+    -> HTTP API
+    -> validation
+    -> engine
+    -> market-data boundary
+    -> persisted results
+    -> chart rendering
+
+This requires a running backend/frontend test environment and browser
+automation. The current repository has Vitest component/service tests but no
+full Playwright workflow suite.
+
+
+9. CONCURRENCY AND PERFORMANCE
+------------------------------
+
+Existing coverage:
+- Worker manager restart behavior.
+- Worker manager lifecycle.
+- Queue/workload behavior.
+- Strategy runtime event coalescing.
+
+Production fix:
+  backend/app/core/workers.py
+
+The worker manager now avoids gathering tasks created on a previously closed
+asyncio event loop. This fixes restart/cleanup behavior when separate
+asyncio.run calls are used.
+
+Configured runtime limits:
+- Maximum strategies: 20.
+- Concurrent strategy evaluations: 4.
+- CPU workers: 3.
+- I/O workers: 8.
+- Worker queue capacity: 32.
+- Reconciliation polling: 30 seconds.
+
+Not yet measured:
+- Memory usage under 20 active strategies.
+- Queue pressure under high tick rates.
+- Backtest throughput with multiple concurrent jobs.
+- Runtime latency from candle close to signal persistence.
+- Recovery after process restart with active paper positions.
+
+
+10. TEST FAILURES AND FIXES
+---------------------------
+
+Initial baseline result:
+  120 passed, 1 failed, 38 subtests passed.
+
+Failure:
+  backend/tests/test_workload_manager.py::
+  test_workload_manager_restarts_after_its_event_loop_closes
+
+Expected:
+  WorkloadManager can be used across separate asyncio.run event loops and
+  stops cleanly.
+
+Actual:
+  stop() attempted to gather analytics tasks attached to a closed previous
+  event loop and raised RuntimeError: Event loop is closed.
+
+Likely cause:
+  asyncio Task objects were retained across event-loop lifetimes.
+
+Fix:
+  backend/app/core/workers.py
+  stop() now gathers only tasks belonging to the current running loop and
+  discards stale task references before executor cleanup.
+
+Final result after fix:
+  196 passed, 0 failed.
+
+
+11. FILES ADDED OR MODIFIED
+---------------------------
+
+Added:
+  backend/tests/test_condition_registry_comprehensive.py
+  backend/tests/test_indicator_registry_coverage.py
+  AUTOMATED_TESTING_VALIDATION_REPORT.txt
+
+Modified:
+  backend/app/core/workers.py
+  backend/app/strategies/condition_registry.py
+
+No live-order behavior was enabled.
+No existing tests were deleted or weakened.
+
+
+12. COMMANDS AND EVIDENCE
+--------------------------
+
+Backend full suite:
+  Set-Location .\stocklab
+  .\backend\.venv\Scripts\python.exe -m pytest backend\tests -q
+  Result: 196 passed, 0 failed, 38 subtests passed.
+
+Focused suite:
+  .\backend\.venv\Scripts\python.exe -m pytest `
+    backend\tests\test_condition_registry_comprehensive.py `
+    backend\tests\test_indicator_registry_coverage.py `
+    backend\tests\test_workload_manager.py -q
+  Result: 25 passed.
+
+Indicator suite:
+  .\backend\.venv\Scripts\python.exe -m pytest `
+    backend\tests\test_indicator_registry_coverage.py -q
+  Result: 55 passed.
+
+Frontend tests:
+  Set-Location .\stocklab\frontend
+  npm test -- --run
+  Result: 15 passed across 5 files.
+
+Frontend build:
+  npm run build
+  Result: TypeScript compilation and Vite production build passed.
+
+
+13. REMAINING MANUAL OR FUTURE AUTOMATION
+-----------------------------------------
+
+Required before claiming complete end-to-end certification:
+- Add browser E2E tests for Strategy Builder to Backtest results.
+- Add deterministic financial fixture tests for every supported segment and
+  metric.
+- Add full engine-level tests for offsets/lookbacks and nested condition
+  groups.
+- Execute every strategy template with controlled derivative fixtures where
+  required data is available.
+- Add explicit tests for invalid parameters, nulls, NaNs, zero prices, and
+  insufficient warm-up data per indicator.
+- Add a static production-data audit for hardcoded/demo values.
+- Add concurrency/performance tests with measured memory and queue pressure.
+- Add restart/recovery tests for active paper strategies.
+- Integrate actual historical option contract fixtures and compare them
+  separately from theoretical pricing.
+- Add capability status output to the AI context:
+  implemented, limited, theoretical, unsupported, disabled, untested.
+
+CURRENT CERTIFICATION:
+  Strategy/indicator/condition backend regression suite: PASS
+  Frontend unit/service/chart suite: PASS
+  Production frontend build: PASS
+  Full browser E2E: NOT YET IMPLEMENTED
+  Full financial-model certification: NOT YET IMPLEMENTED
+  Live broker execution: INTENTIONALLY NOT TESTED OR ENABLED
+
+END OF REPORT

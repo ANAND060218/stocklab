@@ -1,0 +1,1119 @@
+STOCKLAB APPLICATION - AI CONTEXT AND CODEBASE GUIDE
+====================================================
+
+Snapshot date: 2026-11-19
+Workspace root: C:\Users\anand\Desktop\stock\stocklab
+Purpose: Shareable context for a new engineer or AI assistant before making changes.
+Evidence basis: Current first-party source inventory, focused tests run on
+2026-11-19, and application reports (whose latest capability snapshot is
+2026-11-17). This is not a live-system health check, a security audit, or proof
+that external providers work.
+
+This is the refreshed, source-anchored guide. The 2026-11-19 update below
+supersedes older status and validation statements elsewhere in this document.
+Generated data, dependency packages, environment secrets, and database contents
+are intentionally not copied into this guide.
+
+
+0. CURRENT UPDATE - 2026-11-19
+------------------------------
+
+The application still has the feature areas described in this guide, but do not
+read "code exists" as "every flow works." The most recent direct validation
+specifically covered manual quote-backed exits, the Dashboard null-P&L crash
+guard, and the current source/test inventory.
+
+Recent behavior and fixes confirmed in source:
+
+* The deployed Strategies detail page has per-position and per-option-leg manual
+  exit/protection controls for supported quote-backed Algoverse paper positions.
+  An exit request is queued; it is not an exchange/broker fill. The quote-backed
+  engine must process it with fresh actual Upstox quotes for all open option legs.
+  Missing/stale quotes must keep the position open rather than use theoretical
+  fallback prices.
+* A recent manual-exit persistence defect was identified: nested strategy JSON
+  could be mutated through a shallow copy, returning HTTP 200 without persisting
+  the queued action. The handler now deep-copies deployed config before editing
+  it. A per-strategy asyncio lock serializes manual API writes with that
+  strategy's runtime cycle to avoid the cycle overwriting a just-saved control.
+  This lock is process-local; it is not a distributed/multi-worker lock.
+* Closed-leg details are matched by leg ID, not array position. This prevents a
+  remaining leg's quote from being shown as an exited leg's mark/P&L. Closed
+  legs should show zero open quantity; their realized exit is in partial-exit
+  history, not unrealized P&L.
+* The Dashboard now tolerates unavailable/null strategy P&L and displays it as
+  unavailable instead of calling toLocaleString on null and crashing the route.
+  This addresses the reported black screen. The logged Vite/WebSocket warning
+  about a socket closing before connection was separate from the null-P&L crash.
+* The combined backend regression run exposed an unresolved live broker-fill
+  reconciliation error: `StrategyRuntimeService._apply_live_fill` references
+  `ChargeCalculator`, but that name is not imported/defined in the module. One
+  partial-fill reconciliation test fails with `NameError`. Treat live realized
+  fill reconciliation as not currently verified until this is fixed and tested;
+  no real broker order was sent during this audit.
+* Five other tests in that combined run call `AlgoverseEngine.run` with
+  `derivative_data`; the current engine explicitly rejects that argument with
+  `NotImplementedError`. Treat those direct-engine tests as currently failing.
+  Those failures alone do not prove that the separately wired historical-archive
+  backtest route is broken; assess that route through its own integration tests.
+
+Important user-visible interpretation:
+
+* An HTTP 200 response with status "queued" means the manual request was saved;
+  it does not prove that the quote-backed engine has filled/recorded the exit.
+  Verify the returned persisted state, subsequent partial-exit record, open-leg
+  list, and realized trade history. Earlier requests made before the persistence
+  fix may have returned success but were not saved; those requests must not be
+  described as exits.
+* The UI can show the original entry order's four legs while only two legs are
+  open. Entry fills are immutable history. Use each row's open quantity/status
+  and partial-exit history to identify active legs; do not infer open exposure
+  merely from the original entry order.
+* The live API state was inspected during the prior debugging session and at that
+  time only Legs 2 and 4 were open. That is a historical observation, not a claim
+  about the position's current state on 2026-11-19.
+
+Validation run for this guide on 2026-11-19:
+
+* Frontend: `npm test` passed, 27 tests across 9 files.
+* Frontend: `npm run build` passed (TypeScript plus Vite production build).
+* Focused backend manual-action/leg-reporting subset: 10 passed, 26 deselected.
+* Wider combined backend group (strategy order details, runtime safety, and
+  Algoverse lifecycle): 30 passed, 6 failed. One failure is a live broker-fill
+  reconciliation `NameError: ChargeCalculator is not defined` in
+  `strategy_runtime.py`. Five lifecycle tests pass a `derivative_data` argument
+  that `AlgoverseEngine.run` currently rejects with
+  `NotImplementedError("Historical derivative pricing is not supported by this engine.")`.
+  These failures were observed and deliberately not fixed during this
+  documentation-only task. They must be investigated before claiming those
+  focused suites fully pass.
+* This validation used controlled tests and a local build. It did not send broker
+  orders, call the live provider for this report, or exercise the full application
+  in an end-to-end browser session.
+
+
+1. WHAT THIS APPLICATION IS
+---------------------------
+
+StockLab is a single-operator market-data, charting, strategy research, backtesting,
+optimization, AI-assistance, and paper-trading web application. The browser UI is
+React/TypeScript. Its API, strategy services, data integrations, persistent models,
+and background runtimes are Python/FastAPI. It uses SQLite by default and has a
+local Parquet candle/option archive.
+
+The current active market-data integration is Upstox (REST, option contract/
+historical data, and a WebSocket feed). Older documentation and provider modules
+also mention Groww and Yahoo Finance; those references must not be interpreted as
+proof that those providers are the active or complete paths for every feature.
+
+This is not a general-purpose exchange simulator and is not certified production
+trading software. Backtests, paper fills, and optimizer results are models. Some
+paper option entry/exit prices are based on live Upstox quotes, but these are still
+paper records and not exchange/broker-confirmed executions. Live broker execution
+has a narrow supported boundary described below.
+
+
+2. HOW TO READ STATUS LABELS
+----------------------------
+
+IMPLEMENTED / TESTED
+  A code path exists and focused tests exercise the claimed behavior. This does
+  not automatically mean provider connectivity, all instruments, or the complete
+  browser workflow is proven.
+
+PARTIAL
+  A usable path exists but has material coverage, provider, UX, runtime, or
+  integration limits.
+
+MODELED
+  A result is calculated or simulated by local code rather than confirmed by a
+  broker or exchange.
+
+NOT SUPPORTED
+  The application explicitly rejects or does not provide the requested workflow.
+
+NOT VERIFIED
+  The code/reports do not establish end-to-end behavior in the currently running
+  deployment. Do not upgrade this to "working" based only on source presence.
+
+TEST FIXTURE / MOCK
+  Test-only data or substitute behavior used to validate code. It is not a real
+  provider response or actual market execution.
+
+
+3. IMPORTANT SAFETY AND CONTEXT FOR OTHER AIs
+------------------------------------------------
+
+* Never read, print, copy, or share the root .env file. It may contain credentials.
+  The .env file is intentionally excluded from this guide and the file catalog.
+  .env.example is a template and contains no live credentials.
+* Do not send live orders or enable live trading without explicit user direction.
+  ENABLE_LIVE_TRADING defaults to false. The backend applies additional guards.
+* Real multi-leg Algoverse option orders are explicitly unsupported. Do not claim
+  paper Iron Condor behavior is the same as actual broker execution.
+* AI tools do not expose live-order placement or live deployment.
+* Current paper Algoverse option entries require fresh Upstox option quotes.
+  Quote-backed paper position exits require fresh quotes for every open leg. Missing
+  or stale quotes block exit evaluation; there is no theoretical-price fallback for
+  those quote-backed exit records.
+* Option backtests that need actual option history can fail when contract candles
+  are absent. Do not replace missing historical quotes with guessed or theoretical
+  prices unless the user specifically requests a clearly labeled model.
+* Charges and slippage may be estimated/configured. They are not broker-confirmed
+  unless a path explicitly obtains and records actual broker fills/charges.
+* This is a single-operator application. Do not assume authentication, tenant
+  isolation, or multi-user access controls exist.
+* Several documentation files are outdated and conflict with current source. Use
+  this guide's dated current-update section for the 2026-11-19 findings;
+  APPLICATION_CAPABILITY_REPORT.md (2026-11-17) and DEVELOPMENT_TRACKER.md
+  (2026-11-17) are useful prior status records, not proof of the newest changes.
+  Verify against code/tests before asserting completion.
+* Preserve provenance labels (actual quote, historical, theoretical, configured
+  model) when editing market-data, backtest, and trading paths.
+
+
+4. APPLICATION ENTRY POINTS AND ARCHITECTURE
+--------------------------------------------
+
+Browser:
+  frontend/src/main.tsx mounts the React application.
+  frontend/src/App.tsx declares routes and page loading.
+  frontend/src/components/Layout.tsx is the shared application shell/navigation.
+
+Backend:
+  backend/run.py starts Uvicorn at 127.0.0.1:8000 with development reload.
+  backend/app/main.py creates FastAPI, starts services on application lifespan,
+  registers routers, provides health/root routes, and serves the WebSocket endpoint.
+
+Request path:
+  React page/component
+    -> frontend/src/services/* API or WebSocket client
+    -> FastAPI router under backend/app/api/
+    -> application service / market-data / engine modules
+    -> SQLAlchemy models and SQLite, or local Parquet/provider data
+    -> JSON response / WebSocket event
+
+Strategy research path:
+  UI strategy configuration
+    -> canonical schema/condition validation
+    -> algoverse_unified_engine.py for Algoverse backtest and strategy evaluation
+    -> actual historical option data where required and available
+    -> result, warnings, provenance, and metrics
+
+Paper strategy path:
+  backend/app/main.py starts StrategyRuntimeService.
+  backend/app/execution/strategy_runtime.py consumes completed-candle, underlying
+  quote, and option quote events; evaluates strategies; persists signals, paper
+  orders, paper positions, trades, and runtime state. Algoverse options require
+  actual Upstox option quotes for paper entry and quote-backed exit accounting.
+
+Live strategy path:
+  Only a restricted Pine/underlying NSE cash-equity path is currently accepted.
+  The backend checks explicit arming, ENABLE_LIVE_TRADING, supported instrument,
+  fresh market data, order size/notional limits, and daily loss settings. Market
+  orders are submitted via backend/app/execution/upstox_orders.py and reconciled
+  with Upstox. This does not support live multi-leg Algoverse options.
+
+Optimization path:
+  API/UI creates bounded persistent jobs. The optimizer generates variants from
+  backend/app/optimization/variant_space.py, runs the standard engine through the
+  optimization runner, applies time/data/resource caps, and stores trials,
+  splits, selection and robustness evidence. Archive references and metadata
+  snapshots support repeatability, but missing archive coverage still blocks
+  realistic option backtests.
+
+Data path:
+  Upstox feed/history/contract data is normalized by backend/app/market_data/.
+  Candle and contract archives are stored locally under data/ as manifests and
+  Parquet files. SQLite stores app state and records; it is not the candle archive.
+
+
+5. FRONTEND PAGES AND USER FEATURES
+-----------------------------------
+
+Routes declared in frontend/src/App.tsx:
+
+  /                 Dashboard overview
+  /market           Market Terminal: quotes, charts, indicators, WebSocket updates
+  /options          Option Chain: expiries, contracts and chain analytics
+  /fundamentals     Fundamentals and News exploration (provider/instrument-limited)
+  /strategies       Strategy Studio/deployments, paper/live status, orders, trades,
+                    details, signals, archives, restore and operational state
+  /portfolio        Portfolio positions, P&L, and persisted portfolio views
+  /backtest         Strategy backtesting (current page is Algoverse-focused)
+  /indicators       Indicator Studio and shared indicator configuration
+  /ai               Algoverse AI chat and strategy-assistance workflow
+  /ai/settings      AI provider/model configuration and connection tests
+  /optimization     Optimization job setup, progress, variants and results
+
+Current feature picture:
+
+* Market charts use underlying live feed/candle paths; option chain and
+  fundamentals rely on supported Upstox endpoints and instrument coverage.
+* Indicators use a shared registry/calculation path for supported candle-based
+  data. Indicators that require depth/trade classification can be unavailable
+  until the needed source data is connected.
+* Algoverse supports structured strategy definitions, indicators/conditions,
+  validation, backtests, and deployed paper strategies. It is distinct from the
+  legacy Pine strategy engine and the older built-in strategy framework.
+* Strategy deployments can be paused/stopped/archived/restored, but these controls
+  have different semantics. Pause is documented to keep managing an open position;
+  stop prevents further runtime processing and should not be used as a substitute
+  for closing an open position.
+* The optimizer has bounded jobs, persisted trial state, variant generation,
+  splits, selection/robustness evaluation, archive caching and proposal approval
+  integration. This is not proof every strategy can be optimized: the needed
+  candle and actual derivative contract data must exist.
+* AI assistant capabilities depend on an OpenAI-compatible provider or Ollama
+  configuration. Server-side tool permissions apply. Provider quality, network
+  access, and all natural-language workflows are not verified by code alone.
+
+
+6. REAL, MODELED, PARTIAL, AND UNSUPPORTED BEHAVIOR
+--------------------------------------------------
+
+REAL DATA / PROVIDER-BASED PATHS (when configured and available)
+  * Upstox underlying quote and feed integration.
+  * Upstox historical candles, option contract metadata, option-chain requests,
+    and derivative candle requests.
+  * Local archive manifests and Parquet candle data.
+  * Quote-backed paper option entry/current marks and quote-backed engine exits.
+  * Restricted live cash-equity order API path, when explicitly armed and enabled.
+
+MODELED OR ESTIMATED
+  * Standard backtest fills, slippage, charges, margin and historical trade
+    execution timing are engine calculations; not exchange matching.
+  * Pine backtest uses OHLC bars and modeled entry/exit fills.
+  * Paper orders/positions are virtual records. Paper orders do not execute at
+    Upstox or represent broker fills.
+  * Configured paper slippage is applied as a model even when the underlying
+    market price came from a live quote.
+  * Paper option P&L uses actual quote prices when the supported quote-backed
+    path succeeds, but it remains paper accounting, not an actual broker position.
+  * Financial estimates/technical calculations are not a guarantee of outcomes.
+
+PARTIAL / COVERAGE-LIMITED
+  * Provider availability, authentication, rate limits, instrument metadata,
+    market hours, and historical option archives constrain data features.
+  * Paper exits may wait/block when required option quotes are missing or stale.
+  * Backtest/optimizer results are only as complete as the actual underlying and
+    option candles supplied. Local derivative data does not cover every date or
+    every contract.
+  * UI features have not all been certified with end-to-end browser tests.
+  * Resource/concurrency limits are configured bounds, not proven throughput.
+  * External provider and broker connectivity was not verified for this guide.
+
+NOT SUPPORTED / NOT IMPLEMENTED
+  * Live broker orders for multi-leg Algoverse strategies.
+  * AI-driven live order placement/deployment.
+  * Pine Chart Lab in the current Backtest page (legacy Pine engine still exists).
+  * Cross-instrument optimizer robustness when alternate-instrument archives
+    cannot be selected by the job workflow.
+  * Full coverage of every derivative contract/day for historical option replay.
+  * Passing `derivative_data` directly to `AlgoverseEngine.run`; the current
+    engine explicitly raises `NotImplementedError` for that argument.
+  * Treating theoretical option replay as quote-backed realized paper P&L.
+
+IMPORTANT LIVE EXECUTION DIFFERENCE
+  Backtest stop/target/square-off logic runs over historical bars and can evaluate
+  intrabar OHLC in some paths. Deployed runtime evaluation is driven by available
+  completed candles and feed events; its timing and price can differ. The
+  restricted live path submits market orders after signal/exit evaluation rather
+  than installing exchange-held protective stop/target orders. A stop detected by
+  software is not an exchange-guaranteed stop.
+
+
+7. DATA AND PERSISTENCE
+-----------------------
+
+* SQLAlchemy model classes are in backend/app/models/. The DB default is SQLite,
+  selected by DATABASE_URL. Database initialization/migrations/connection helpers
+  are in backend/app/core/.
+* Candle and option archives are distinct from the database, and are stored as
+  Parquet plus manifests under data/candle_archives/ and related directories.
+* data/archive_jobs/ stores archive-build job artifacts/status if present.
+* Reports under reports/ are saved audit outputs, not authoritative runtime state.
+* SQLite files, WAL/SHM files, Parquet data, generated JSON archives, and logs are
+  excluded from the per-file code catalog because they may be large, volatile,
+  machine-specific, or contain user data.
+* Do not overwrite or delete database/archive files as cleanup. Treat them as
+  persistent data and ask before destructive actions.
+
+
+8. SETTINGS AND HOW TO RUN
+--------------------------
+
+backend/app/core/config.py owns settings/defaults and reads environment variables
+and the root .env. Do not place credentials in source or this guide.
+
+Notable defaults in source (environment can override):
+  ENABLE_LIVE_TRADING = false
+  LIVE_MAX_ORDER_QUANTITY = 10
+  LIVE_MAX_ORDER_NOTIONAL = 25,000
+  LIVE_MAX_DAILY_LOSS = 1,000
+  STRATEGY_POLL_INTERVAL_SEC = 30
+  STRATEGY_MAX_CONCURRENCY = 4
+  OPTIMIZATION_MAX_VARIANTS = 256
+  OPTIMIZATION_RUNTIME_CAP_SECONDS = 120
+  OPTIMIZATION_MEMORY_CAP_MB = 512
+  OPTIMIZATION_MAX_CONCURRENT_JOBS = 1
+  OPTIMIZATION_MAX_DATA_RANGE_DAYS = 365
+
+Development startup commands on Windows:
+  Backend:
+    cd C:\Users\anand\Desktop\stock\stocklab
+    .\backend\.venv\Scripts\python.exe .\backend\run.py
+  Frontend, in another terminal:
+    cd C:\Users\anand\Desktop\stock\stocklab\frontend
+    npm run dev
+
+Backend Swagger documentation is normally at http://127.0.0.1:8000/docs.
+The backend launcher enables reload for development. Reload/restart behavior is
+not the same as durable production process supervision.
+
+Dependency references:
+  backend/requirements.txt
+  frontend/package.json and frontend/package-lock.json
+
+
+9. FIRST-PARTY FILE CATALOG
+---------------------------
+
+Scope of this catalog:
+  It catalogs first-party source, tests, configuration and project documentation
+  (including files under backend/app, frontend/src, backend/tests, selected root
+  scripts, and docs). It deliberately does not enumerate thousands of files under
+  .venv, node_modules, Python/JS caches, built frontend assets, generated type
+  build files, local databases, archive data, credentials, or all nested files in
+  documentation tooling. Those are not StockLab source modules.
+
+ROOT APPLICATION / ENGINE FILES
+
+  algoverse_unified_engine.py
+    Shared Algoverse strategy/backtest evaluator. Implements condition/indicator
+    evaluation, option/equity leg construction, position lifecycle, risk exits,
+    charge/slippage calculations and result/provenance assembly.
+  pine_strategy_engine.py
+    Separate historical Pine-style strategy backtester using OHLC bars and
+    configured entry/exit/risk settings. Not the Algoverse engine.
+  live_paper_trader.py
+    Standalone/legacy paper-trading runner and strategy loop. Do not assume it is
+    the same active web deployment path; backend StrategyRuntimeService is the
+    runtime wired into FastAPI startup.
+  upstox_gateway.py
+    Gateway service/proxy for Upstox requests. Deployment and credential boundary
+    should be checked before modifying.
+  start_backend.py
+    Root convenience script for starting the API.
+  run_pine_backtest.py
+    Command-line helper for the Pine strategy backtest.
+  verify_system.py
+    Manual/diagnostic system verification helper; not a production health proof.
+  test_setup.py
+    Local setup/dependency smoke-check helper; not a full test suite.
+  test_upstox_data.py
+    Manual/provider data probe helper; requires provider access and is not a
+    deterministic unit test.
+  check_stocklab_db.py
+    Database inspection/diagnostic helper.
+  compare_with_tradingview.py
+    Comparison helper for local engine results versus TradingView-style output;
+    output depends on inputs and is not exchange validation.
+  diagnose_signals.py
+    Strategy signal diagnostic script.
+  update_inst.py
+    Instrument metadata/database update helper.
+
+ROOT DOCUMENTS, CONFIGURATION, AND EXAMPLES
+
+  README.md
+    Basic user-facing introduction and startup notes. Contains legacy Groww
+    references and should not be treated as the current authoritative feature
+    status.
+  APPLICATION_CAPABILITY_REPORT.md
+    High-level capability/status summary and known gaps, snapshot dated
+    2026-11-17; newer than older completion claims but superseded by this guide's
+    2026-11-19 update where the two differ.
+  COMPLETE_SYSTEM.md
+    Older broad overview. Its "Production Ready/all complete" claims conflict
+    with current code/status; do not rely on it for completion decisions.
+  DEVELOPMENT_TRACKER.md
+    Development/optimization progress and phase notes.
+  ALGOVERSE_BACKTEST_PNL.md
+    Notes on Algoverse backtest P&L modeling and calculation behavior.
+  ALGOVERSE_CAPABILITY_REPORT.txt
+    Older Algoverse-specific capability report; dated earlier than some current
+    features and should be checked against source.
+  AUTOMATED_TESTING_VALIDATION_REPORT.txt
+    Saved automated-test evidence; test evidence is date/version-specific.
+  INDICATOR_ENGINE.md
+    Indicator formulas, inputs, warm-up, and integration notes.
+  PINE_STRATEGY_GUIDE.md
+    Pine/backtest engine notes.
+  prompt.txt
+    Stored prompt/example text; not application runtime source.
+  upstox_document.txt
+    Stored Upstox API/technical reference material.
+  original_strategy.pine
+    User strategy/source example, not the runtime engine itself.
+  optimize_strategy.json
+    Example/configuration artifact for optimization.
+  paper_trade_smoke_test.json
+    Smoke-test input/config artifact.
+  paper_trading_execution_bundle.txt
+    Large generated/reference TXT containing a paper-trading walkthrough and
+    copied source sections. It is an export snapshot, not an executable module;
+    copied code may lag behind the source files. Use the actual source tree and
+    this guide for current behavior rather than treating the bundle as canonical.
+  .env.example
+    Safe environment-variable template; not the actual runtime secrets.
+  nginx_stocklab.conf
+    Nginx reverse-proxy configuration example/deployment file.
+  stocklab-gateway.service
+    Service-manager unit for the gateway deployment.
+  start_all.bat
+    Windows launcher for multiple local app processes.
+  start_backend.bat
+    Windows backend launcher.
+  start_frontend.bat
+    Windows frontend launcher.
+  start_paper_trading.bat
+    Windows launcher for paper-trading process/script.
+  postman_api.zip
+    Packaged API request collection; archive contents are not individually
+    cataloged here.
+  complete.json.gz
+    Generated/compressed data artifact, not source.
+  stocklab.db, stocklab_paper.db
+    Local database files; persistent, machine-specific runtime data.
+
+
+BACKEND PYTHON PACKAGE: backend/app/
+
+  backend/app/__init__.py
+    Package initializer.
+  backend/app/main.py
+    FastAPI app, lifecycle startup/shutdown, health/root routes, WebSocket and API
+    router registration.
+
+  backend/app/ai/
+    __init__.py
+      Package initializer.
+    context.py
+      Builds safe application and conversation context exposed to the AI.
+    jobs.py
+      Persists/runs/reconciles long-running AI tasks and interrupted state.
+    provider.py
+      OpenAI-compatible provider client/configuration integration.
+    security.py
+      AI provider key protection and AI-related security/permission helpers.
+    strategy.py
+      Strategy-oriented AI orchestration and prompt/context assembly.
+    tools.py
+      AI tool definitions and handlers for allowed read/research/strategy/backtest/
+      optimizer workflows. Tool availability does not imply live-order tools.
+
+  backend/app/api/
+    __init__.py
+      API router package initializer.
+    ai.py
+      Chat, provider settings, AI jobs, and AI tool-facing HTTP endpoints.
+    backtest.py
+      Backtest request validation, engine invocation, and result endpoints.
+    fundamentals.py
+      Instrument fundamentals/news API endpoints and supported provider mapping.
+    market_data.py
+      Market quotes, candles, instruments, indicator/chart data, and market APIs.
+    optimization.py
+      Optimization job creation, status/results, cancellation, archive/metadata,
+      proposal handoff and approval-related endpoints.
+    performance.py
+      Runtime health/performance metrics endpoints.
+    portfolio.py
+      Portfolio state/summary/equity-curve endpoints.
+    strategies.py
+      Strategy validation/save/deploy/control/list/status/trade/order/signal/
+      archive/restore and paper operation endpoints. Manual exits/protections are
+      persisted under per-deployment runtime state and validated against current
+      open legs/quote provenance; HTTP "queued" is not confirmation of a completed
+      exit.
+    trading.py
+      Paper positions/orders/trades and trading-related endpoints.
+    upstox_charges.py
+      Published Upstox charge/margin reference endpoints.
+
+  backend/app/backtest/
+    __init__.py
+      Backtest package initializer.
+    engine.py
+      Generic/legacy backtest engine for its supported signal-based strategies.
+    financial.py
+      Shared financial calculations/charge calculations used by backtest paths.
+    charge_profiles/upstox_2026_11_14.json
+      Versioned Upstox charge schedule snapshot. It is a schedule reference, not
+      actual per-trade broker charge confirmation.
+
+  backend/app/core/
+    __init__.py
+      Core package initializer.
+    config.py
+      Pydantic Settings, environment configuration and safety/resource defaults.
+    database.py
+      Database-related compatibility/bootstrap helper.
+    db.py
+      SQLAlchemy async engine/session lifecycle and DB initialization.
+    events.py
+      Internal event types and publish/subscribe bus.
+    logger_setup.py
+      Logging setup utilities.
+    performance.py
+      Event-loop/performance monitoring helpers.
+    seed.py
+      Initial/demo seed data creation. Seeded/demo records are not real broker
+      trades or provider data.
+    websocket.py
+      WebSocket client/channel manager and broadcast handling.
+    workers.py
+      Bounded CPU/IO workload queues, concurrency management and shutdown.
+
+  backend/app/execution/
+    __init__.py
+      Execution package initializer.
+    broker_execution_service.py
+      Dedicated broker order-intent, submission, fill and position-reconciliation
+      workflow. Presence of this richer service does not mean every API runtime
+      path uses it or that its live flow is verified end to end.
+    paper_engine.py
+      Generic paper order execution engine; distinct from Algoverse strategy
+      paper runtime.
+    paper_execution.py
+      Broker-style simulated execution lifecycle for validated paper orders,
+      fills, position changes, risk checks, costs and P&L reconciliation. Separate
+      from the deployed strategy runtime's current orchestration path.
+    paper_pricing.py
+      Quote/depth validation and simulated fill-price generation with explicit
+      provenance; simulated prices are not exchange fills.
+    strategy_runtime.py
+      Active deployed strategy runtime started by app lifespan. Loads completed
+      candles/quotes, evaluates strategies, persists paper/live lifecycle, checks
+      quote provenance, syncs positions and reconciles live broker orders. It
+      also serializes per-strategy runtime cycles with trade-scoped manual-control
+      writes. The 2026-11-19 test caveat above applies to live fill reconciliation.
+    upstox_charge_calculator.py
+      Execution-focused Upstox statutory fee calculation and breakdown models;
+      configured fee schedules and calculated estimates are not confirmation of
+      actual broker charges.
+    upstox_orders.py
+      Guarded Upstox cash-equity market-order submission/status client. Does not
+      implement live multi-leg Algoverse option execution.
+
+  backend/app/indicators/
+    __init__.py
+      Indicator package exports.
+    configured.py
+      Shared configured-indicator settings normalization and output selection.
+    core.py
+      Common indicator primitives and computation helpers.
+    engine.py
+      Shared indicator registry/calculation execution engine.
+    levels.py
+      Price-level, pivot, Fibonacci and related level calculations.
+    momentum.py
+      Momentum indicator calculations.
+    price_action.py
+      Price-action/candlestick feature calculations.
+    registry.py
+      Indicator definitions, parameters, categories and capability metadata.
+    trend.py
+      Trend indicator calculations.
+    volatility.py
+      Volatility indicator calculations.
+    volume.py
+      Volume-derived indicator calculations; availability depends on input data.
+
+  backend/app/market_data/
+    __init__.py
+      Market-data package initializer.
+    archive_builder.py
+      Builds and validates local candle/derivative archive datasets.
+    candle_archives.py
+      Discovers, reads, validates and indexes local candle/option archives.
+    candle_builder.py
+      Candle aggregation/building helpers.
+    engine.py
+      Market-data model/provider abstraction and common data structures.
+    live_candles.py
+      Completed/developing candle lifecycle and merge utilities.
+    metadata_snapshots.py
+      Market metadata snapshot persistence/fingerprinting for reproducibility.
+    providers.py
+      Provider abstraction and legacy Upstox gateway/Groww/Yahoo provider classes.
+      Presence of a provider class is not proof it is active in current routes.
+    storage.py
+      Local market data storage helpers.
+    upstox_charges.py
+      Versioned Upstox charge calculations and charge provenance.
+    upstox_derivatives.py
+      Historical derivative/option contract resolution and actual option pricing
+      data lookup.
+    upstox_feed.py
+      Upstox live feed lifecycle, subscription, quote cache and tick delivery.
+    upstox_history.py
+      Upstox underlying historical/intraday candle and quote requests/caches.
+    upstox_options.py
+      Upstox option contract, chain and expiry metadata requests.
+    upstox_paginated.py
+      Pagination and bounded retrieval helpers for Upstox APIs.
+
+  backend/app/models/
+    __init__.py
+      Exposes ORM models for application imports.
+    enums.py
+      Shared enums for status, side, order, instrument and data-source fields.
+    models_ai.py
+      Persistent AI settings/conversations/jobs models.
+    models_backtest.py
+      Backtest result/configuration persistence models.
+    models_base.py
+      SQLAlchemy declarative base and shared model helpers.
+    models_optimization.py
+      Optimization jobs, variants, trials, approvals and result persistence.
+    models_options.py
+      Option-chain/contract-related persistence models.
+    models_positions.py
+      Position and related paper-trade lifecycle models.
+    models_strategy.py
+      Strategy configuration/instance and signal-related models.
+    models_trading.py
+      Orders, fills, trades and trading ledger models.
+
+  backend/app/optimization/
+    __init__.py
+      Optimization package initializer.
+    caches.py
+      Bounded reusable data/indicator/signal/price lookup caches.
+    jobs.py
+      Persistent optimizer job orchestration, queueing, resume and cancellation.
+    profiling.py
+      Engine profiling and workload measurements.
+    robustness.py
+      Robustness/evidence checks for candidate strategies.
+    runner.py
+      Variant execution and common engine/replay coordination.
+    selection.py
+      Candidate scoring/selection logic and evidence requirements.
+    splits.py
+      Chronological train/validation/test data split logic.
+    variant_space.py
+      Allowed optimization dimensions, strategy mutation, capability catalog and
+      variant generation/bounds.
+
+  backend/app/risk/
+    __init__.py
+      Exports risk, margin and charge calculation types/helpers.
+    charge_calculator.py
+      Shared charge schedule calculator and breakdowns for supported instruments;
+      distinguish estimates from broker-reconciled fees.
+    margin_calculator.py
+      Estimated margin/exposure calculations; not an exchange margin guarantee.
+    models.py
+      Risk limits, calculation results, decisions, and portfolio/position risk
+      data structures.
+    risk_calculator.py
+      Position/portfolio risk metric calculations.
+    risk_guard.py
+      Pre-trade/in-trade rule evaluation, halt state, duplicate-order guard and
+      in-memory decision audit. Do not equate this local guard with exchange-side
+      protection or durable/distributed risk enforcement.
+  backend/app/schemas/
+    __init__.py
+      Pydantic request/response schema definitions used by API surfaces.
+
+  backend/app/strategies/
+    __init__.py
+      Strategy package exports.
+    algoverse_templates.py
+      Built-in Algoverse strategy templates, including default parameter sets.
+    base_strategy.py
+      Abstract interface and shared position/signal structures for legacy
+      built-in strategies.
+    canonical_schema.py
+      Canonical strategy data models, migrations, validation and execution-ready
+      checks.
+    condition_registry.py
+      Strategy condition operators/fields, validation and discoverable metadata.
+    engine.py
+      Registry-driven legacy built-in strategy execution orchestration.
+    strategy_registry.py
+      Registers/discovers built-in strategy classes.
+    builtin/__init__.py
+      Built-in strategy exports.
+    builtin/bollinger_squeeze.py
+      Bollinger squeeze volatility strategy.
+    builtin/breakout.py
+      Breakout/momentum strategy.
+    builtin/ema_crossover.py
+      EMA crossover trend strategy.
+    builtin/oi_buildup.py
+      Open-interest buildup strategy; data dependency limits apply.
+    builtin/open_range_breakout.py
+      Opening-range breakout strategy.
+    builtin/rsi_reversal.py
+      RSI mean-reversion strategy.
+    builtin/supertrend_ema.py
+      Supertrend/EMA trend strategy.
+    builtin/vwap_bounce.py
+      VWAP bounce strategy.
+
+
+BACKEND MAINTENANCE AND EXPERIMENT FILES
+
+  backend/run.py
+    Backend development launcher. Uvicorn uses reload; not production process
+    supervision.
+  backend/build_candle_archive.py
+    Command-line candle archive builder.
+  backend/profile_archived_backtest.py
+    Archived backtest profiling runner.
+  backend/benchmark_archived_replay.py
+    Archived replay benchmark utility; numbers are workload-specific.
+  backend/scripts/probe_upstox_availability.py
+    Manual Upstox endpoint/data-availability probe; requires external connectivity.
+
+
+BACKEND TEST FILES
+
+  backend/tests/test_ai_agent.py
+    AI agent capabilities/tool configuration tests.
+  backend/tests/test_ai_api.py
+    AI API/settings/chat endpoint tests.
+  backend/tests/test_ai_jobs.py
+    AI background-job lifecycle and recovery tests.
+  backend/tests/test_algoverse_capital.py
+    Algoverse capital, sizing and loss-boundary tests.
+  backend/tests/test_algoverse_position_lifecycle.py
+    Algoverse leg exits, quote-backed live/paper position lifecycle and ledger
+    reconciliation tests; includes controlled test fixtures. Some direct-engine
+    tests currently pass the unsupported `derivative_data` argument; see the
+    2026-11-19 validation caveat above.
+  backend/tests/test_algoverse_templates.py
+    Algoverse template shape/default tests.
+  backend/tests/test_archive_builder.py
+    Archive creation/validation job tests.
+  backend/tests/test_broker_execution_task4.py
+    Broker execution intent/lifecycle/reconciliation unit scenarios; does not
+    authorize or prove real broker access.
+  backend/tests/test_candle_archives.py
+    Archive discovery, coverage and read tests.
+  backend/tests/test_canonical_strategy_contract.py
+    Canonical strategy schema/migration/execution contract tests.
+  backend/tests/test_condition_registry_comprehensive.py
+    Condition registry/operator validation tests.
+  backend/tests/test_derivative_expiry_choices.py
+    Derivative expiry selection behavior tests.
+  backend/tests/test_engine_correctness_task1.py
+    Algoverse engine indicator, canonical validation and deterministic behavior
+    verification tests; test fixtures do not establish live provider behavior.
+  backend/tests/test_financial_calculations.py
+    P&L, transaction charges and financial model tests.
+  backend/tests/test_fundamentals.py
+    Fundamentals/news API/service tests using controlled provider responses.
+  backend/tests/test_indicator_engine.py
+    Indicator calculation/configuration integration tests.
+  backend/tests/test_indicator_registry_coverage.py
+    Registered indicator coverage/capability tests.
+  backend/tests/test_live_candles.py
+    Candle completion, merging and live candle lifecycle tests.
+  backend/tests/test_market_data_calendar.py
+    Market-session/calendar behavior tests.
+  backend/tests/test_market_data_snapshots.py
+    Metadata snapshot/fingerprint tests.
+  backend/tests/test_optimization_api.py
+    Optimization API, job and approval workflow tests.
+  backend/tests/test_optimization_engine.py
+    Variant/optimization engine integration and equivalence tests.
+  backend/tests/test_optimization_robustness.py
+    Robustness evaluation tests.
+  backend/tests/test_optimization_selection.py
+    Candidate selection logic tests.
+  backend/tests/test_optimization_splits.py
+    Chronological split logic tests.
+  backend/tests/test_option_chain_analytics.py
+    Option chain metric calculation tests.
+  backend/tests/test_paper_execution_task2.py
+    Broker-style paper execution, simulated fills, position lifecycle and
+    accounting tests; distinct from the deployed strategy runtime.
+  backend/tests/test_price_action_indicators.py
+    Price-action indicator tests.
+  backend/tests/test_priority_exit_rules.py
+    Point SL/TP, reward-to-risk, trailing, square-off and optimizer-equivalence
+    tests.
+  backend/tests/test_profile_archived_backtest.py
+    Archive profile/replay utility tests.
+  backend/tests/test_risk_engine_task3.py
+    Risk/margin/guard unit tests. These validate local decisions, not exchange
+    enforcement.
+  backend/tests/test_strategy_archiving.py
+    Strategy archive, restore and open-position guards.
+  backend/tests/test_strategy_order_details.py
+    Paper order detail and per-leg fill display/API tests, including ID-based
+    reconciliation after partial exits and persistence of manual option exits.
+  backend/tests/test_strategy_runtime.py
+    Runtime paper entries, quote validation, position resumption, accounting and
+    event lifecycle tests.
+  backend/tests/test_strategy_runtime_safety.py
+    Live trading guards, stale feed, kill-switch and broker-order reconciliation
+    tests. A current cancelled-partial-fill case fails because
+    `ChargeCalculator` is undefined in the active runtime module; see the dated
+    validation caveat above.
+  backend/tests/test_upstox_charges.py
+    Published Upstox charges/estimation tests.
+  backend/tests/test_upstox_derivative_expiries.py
+    Derivative expiry/contract metadata tests.
+  backend/tests/test_upstox_feed.py
+    Feed subscription, quote cache and event tests.
+  backend/tests/test_upstox_history_cache.py
+    Historical data cache/request behavior tests.
+  backend/tests/test_variant_space.py
+    Variant definition/validation/bounds tests.
+  backend/tests/test_websocket_manager.py
+    App WebSocket manager tests.
+  backend/tests/test_workload_manager.py
+    Bounded worker queue/concurrency tests.
+
+Tests often use mocks/fixtures by design. A passing fixture test validates
+application behavior against the test data, not live Upstox, a live database, or
+broker fills.
+
+
+FRONTEND APPLICATION FILES
+
+  frontend/index.html
+    Vite HTML entry document.
+  frontend/src/main.tsx
+    React root mounting and global stylesheet setup.
+  frontend/src/App.tsx
+    Lazy route declarations and shared page layout.
+  frontend/src/index.css
+    Global styles, theme and Tailwind directives.
+  frontend/src/indicators.ts
+    Frontend indicator definitions/settings helpers.
+  frontend/src/indicators.test.ts
+    Indicator front-end utility tests.
+
+  frontend/src/components/
+    AlgoverseStudio.tsx
+      Strategy builder/editor interface for canonical Algoverse configurations.
+    ChartTimeScaleSync.ts
+      Shared time-range synchronization helper for chart panels.
+    ChartTimeScaleSync.test.ts
+      Chart time-scale synchronization tests.
+    IndicatorPanels.tsx
+      Indicator chart and sub-panel rendering.
+    IndicatorSettingsToolbar.tsx
+      Indicator selection/configuration toolbar.
+    Layout.tsx
+      Shared navigation, page shell and application layout.
+    StrategyDeployButton.tsx
+      Deployment action/confirmation UI.
+
+  frontend/src/hooks/
+    useChartIndicators.ts
+      Hook connecting chart data/series with selected indicator definitions.
+    useIndicatorSettings.ts
+      Reads/writes shared browser-side indicator preferences.
+
+  frontend/src/pages/
+    AlgoverseAI.tsx
+      AI chat, tool results and proposal interaction UI.
+    AlgoverseAISettings.tsx
+      AI provider/model settings and diagnostics page.
+    Backtest.tsx
+      Strategy backtest controls and result presentation.
+    Dashboard.tsx
+      Application overview/dashboard. Must treat absent server-side P&L as
+      unavailable; current strategy rows can legitimately return null when no
+      mark is available.
+    Fundamentals.tsx
+      Fundamentals and news browser.
+    IndicatorStudio.tsx
+      Indicator configuration/studio UI.
+    MarketTerminal.tsx
+      Market chart, quote and indicator terminal.
+    Optimization.tsx
+      Optimization job controls/status/results/proposal approval.
+    OptionChain.tsx
+      Option chain and expiry UI.
+    OptionChain.test.ts
+      Option Chain component/utility tests.
+    Portfolio.tsx
+      Portfolio and position/trade views.
+    Strategies.tsx
+      Deployed strategies, actions, orders, trade details and status. Includes
+      trade-specific manual controls and explicit leg action labels; original
+      entry-order legs remain historical even after some legs have exited.
+
+  frontend/src/services/
+    aiApi.ts
+      AI backend REST client.
+    aiApi.test.ts
+      AI REST client tests.
+    api.ts
+      General application/backend REST client.
+    api.test.ts
+      General REST client tests.
+    marketSocket.ts
+      WebSocket connection, subscription, event and reconnection handling.
+    optimizationApi.ts
+      Optimizer REST client.
+    optimizationApi.test.ts
+      Optimizer REST client tests.
+
+  frontend/src/stores/
+    marketStore.ts
+      Client-side market/quote/chart state store.
+
+  frontend/src/types/
+    index.ts
+      Shared TypeScript API/domain types.
+
+  frontend/src/utils/
+    liveOrderDetails.ts
+      Normalizes/presents order and per-leg details; matches live legs by ID and
+      must not map quote marks by array index after partial exits.
+    liveOrderDetails.test.ts
+      Order-detail normalization tests, including no quote/P&L reassignment to a
+      closed leg.
+    marketPrice.ts
+      Stable price/change formatting and display calculations.
+    marketPrice.test.ts
+      Market-price formatting tests.
+    strategyBuilder.ts
+      Strategy builder normalization, comparison and helper operations.
+    strategyBuilder.test.ts
+      Strategy builder helper tests.
+    strategyReport.ts
+      Strategy report/export/summary helper.
+
+FRONTEND PROJECT CONFIGURATION
+
+  frontend/package.json
+    NPM scripts and dependency declarations.
+  frontend/package-lock.json
+    Locked NPM dependency tree; generated by npm, not source logic.
+  frontend/tsconfig.json
+    Main TypeScript compiler settings.
+  frontend/tsconfig.node.json
+    TypeScript settings for Vite/Node-side config files.
+  frontend/vite.config.ts
+    Vite and test/build configuration.
+  frontend/vite.config.js
+    Compiled/generated JavaScript config artifact if present; prefer source .ts.
+  frontend/vite.config.d.ts
+    Generated declaration artifact; not hand-maintained feature code.
+  frontend/tailwind.config.js
+    Tailwind CSS theme/content configuration.
+  frontend/postcss.config.js
+    PostCSS plugin configuration.
+  frontend/.tsupgrader/
+    Tool-owned TypeScript upgrade/evaluation metadata; not product runtime code.
+  frontend/tsconfig.tsbuildinfo, frontend/tsconfig.node.tsbuildinfo
+    Generated incremental TypeScript build metadata.
+
+
+DOCUMENTATION AND PLAN FILES
+
+  docs/ALGOVERSE_FINANCIAL_MODEL.md
+    Detailed Algoverse financial/charge model notes.
+  docs/CANONICAL_STRATEGY_CONTRACT.md
+    Canonical strategy payload and compatibility contract.
+  docs/PHASE_1_OPTIMIZATION_READINESS.md
+    Optimization readiness phase report.
+  docs/PHASE_2_OPTIMIZATION_REPORT.md
+    Optimization phase 2 implementation/evidence report.
+  docs/PHASE_3_OPTIMIZATION_REPORT.md
+    Optimization phase 3 implementation/evidence report.
+  .github/plans/algoverse-ai-agent/plan.md
+    Feature plan for agent/optimizer integration.
+  .github/plans/algoverse-ai-agent/research.md
+    Research notes associated with that plan.
+  .github/plans/algoverse-ai-agent/checkpoints/*.yaml
+    Quality-gate/checkpoint records for the plan. These are planning artifacts,
+    not runtime configuration.
+
+
+10. TESTING AND VERIFICATION NOTES
+----------------------------------
+
+Focused exit/runtime tests were run on 2026-11-17:
+  backend/tests/test_priority_exit_rules.py
+  backend/tests/test_algoverse_position_lifecycle.py
+  backend/tests/test_strategy_runtime.py
+  backend/tests/test_strategy_runtime_safety.py
+Result: 40 passed.
+
+That result covers specific unit/regression scenarios; it does not prove:
+  * this machine's current API process is running the latest source;
+  * the current Upstox token/feed/option quotes are healthy;
+  * current market runtime behavior outside tested cases;
+  * actual broker orders or broker reconciliation in a live account;
+  * full browser flows or maximum-load capacity.
+
+The capability report records previous frontend tests/builds and older broader
+backend test results. Those results are date- and code-version-specific. Rerun
+appropriate tests after code changes. Prefer focused tests first, then wider suite
+when the changes justify it.
+
+
+11. KNOWN GAPS / WORK THAT SHOULD NOT BE IMPLIED COMPLETE
+--------------------------------------------------------
+
+* Historical derivative archive coverage is incomplete. An absent option candle
+  must remain an explicit error/coverage gap, not be silently synthesized.
+* Quote-backed paper exits depend on fresh option quotes for every leg; feed
+  delays can delay exit evaluation.
+* Actual broker execution is limited to a narrow Pine/underlying cash-equity path.
+  Multi-leg Algoverse options remain paper-only.
+* Backtest versus live/paper timing and fills are not interchangeable. Software
+  stop checks are not equivalent to exchange-held stop orders.
+* Full browser E2E for builder -> validate -> save/reload -> backtest -> deploy ->
+  exit -> review is not established by unit tests.
+* Maximum strategy/job concurrency and long-duration stability are not established
+  by configured numeric caps.
+* Indicator availability varies with required input data; an indicator name in
+  the registry does not mean every data-dependent calculation is live.
+* AI/optimizer proposal workflow still depends on valid local archive and metadata
+  references and available underlying/derivative data.
+* README.md and COMPLETE_SYSTEM.md include legacy descriptions/claims. Do not
+  market or describe the app as "all complete" or "production ready" without a
+  new evidence-based assessment.
+
+
+12. SUGGESTED STARTING POINTS FOR A NEW AI TASK
+-----------------------------------------------
+
+Before editing:
+  1. Read this guide and APPLICATION_CAPABILITY_REPORT.md.
+  2. Read DEVELOPMENT_TRACKER.md only for current work/phase context.
+  3. Identify the owning UI route, API endpoint, service/engine, persistence model,
+     and focused test. Follow the flow; do not infer ownership by filename alone.
+  4. Search the codebase for existing patterns/helpers before adding a new one.
+  5. Preserve actual/historical/theoretical/configured-model provenance and surface
+     unavailable data explicitly.
+  6. Do not inspect .env or expose credentials.
+  7. Make narrow changes and run the focused test/build for the touched behavior.
+  8. Report exactly what was tested and what remains unverified.
+
+Important shared engines:
+  Algoverse strategy/backtest: algoverse_unified_engine.py
+  Pine strategy backtest/live evaluation: pine_strategy_engine.py
+  Deployed web strategy runtime: backend/app/execution/strategy_runtime.py
+  Canonical schema/validation: backend/app/strategies/canonical_schema.py
+  Market data: backend/app/market_data/
+  Indicators: backend/app/indicators/
+  Optimization: backend/app/optimization/
+  API routing: backend/app/main.py and backend/app/api/
+  Frontend routes: frontend/src/App.tsx
+
+
+END OF GUIDE

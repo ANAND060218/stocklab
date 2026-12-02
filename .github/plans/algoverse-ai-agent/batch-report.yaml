@@ -1,0 +1,120 @@
+batch_id: "B01"
+completed_tasks: ["T037", "T038", "T067"]
+blocked_tasks: []
+files_changed:
+  T037:
+    - file: "backend/app/api/ai.py"
+      change_type: "modified"
+      description: "Expose persisted research-job status and cancellation endpoints."
+    - file: "backend/tests/test_ai_api.py"
+      change_type: "modified"
+      description: "Verify AI capability routes, streamed tool execution, and research-job responses."
+  T038:
+    - file: "backend/app/ai/tools.py"
+      change_type: "modified"
+      description: "Emit terminal cancellation progress for backtest jobs."
+    - file: "backend/tests/test_ai_jobs.py"
+      change_type: "created"
+      description: "Cover successful, failed, cancelled, and interrupted job lifecycle paths."
+  T067:
+    - file: "README.md"
+      change_type: "modified"
+      description: "Add Algoverse AI provider setup steps to the startup guide."
+    - file: "COMPLETE_SYSTEM.md"
+      change_type: "modified"
+      description: "Document provider setup, permissions, job limits, provenance, and live-trading restrictions."
+  T064:
+    - file: "backend/tests/test_ai_agent.py"
+      change_type: "modified"
+      description: "Assert prohibited live order/deployment tools are absent without rejecting read-only deployed-strategy inspection."
+    - file: "backend/tests/test_ai_api.py"
+      change_type: "modified"
+      description: "Exercise the deterministic streamed registered-tool conversation loop."
+upstream_artifacts_consumed:
+  T037:
+    - artifact: ".github/plans/algoverse-ai-agent/plan.md#5.1"
+      used_for: "Persisted job status, result, cancellation, and restart behavior."
+  T038:
+    - artifact: ".github/plans/algoverse-ai-agent/plan.md#5.1"
+      used_for: "Successful, failed, cancelled, and interrupted job lifecycle acceptance."
+  T064:
+    - artifact: ".github/plans/algoverse-ai-agent/plan.md#8.1"
+      used_for: "Deterministic provider/tool-loop tests and the restriction on live operations."
+  T067:
+    - artifact: ".github/plans/algoverse-ai-agent/plan.md#8.2"
+      used_for: "Setup, security, permission, and limitation documentation."
+evidence_mapping:
+  T037:
+    - upstream: ".github/plans/algoverse-ai-agent/plan.md#5.1"
+      output: "backend/app/api/ai.py"
+      evidence: "AI job status/cancel API tests pass."
+  T038:
+    - upstream: ".github/plans/algoverse-ai-agent/plan.md#5.1"
+      output: "backend/app/ai/tools.py"
+      evidence: "Job lifecycle tests cover completion, failure, cancellation, and restart reconciliation."
+  T064:
+    - upstream: ".github/plans/algoverse-ai-agent/plan.md#8.1"
+      output: "backend/tests/test_ai_api.py"
+      evidence: "A deterministic provider fixture exercises streamed tool calling and conversation persistence; the full 13-scenario matrix remains incomplete."
+  T067:
+    - upstream: ".github/plans/algoverse-ai-agent/plan.md#8.2"
+      output: "README.md and COMPLETE_SYSTEM.md"
+      evidence: "Provider setup and safety limitations are documented; README syntax validation passes."
+traceability:
+  - requirement: "REQ-005"
+    plan_item: "5.1"
+    task: "T037"
+    files: ["backend/app/api/ai.py", "backend/tests/test_ai_api.py"]
+    status: "completed"
+  - requirement: "REQ-012"
+    plan_item: "5.1"
+    task: "T038"
+    files: ["backend/app/ai/tools.py", "backend/tests/test_ai_jobs.py"]
+    status: "completed"
+  - requirement: "REQ-001"
+    plan_item: "8.2"
+    task: "T067"
+    files: ["README.md", "COMPLETE_SYSTEM.md"]
+    status: "completed"
+protocol_violation: false
+errors: []
+warnings:
+  - severity: HIGH
+    message: "T064 is incomplete: only the deterministic streamed context-tool scenario is covered, not the plan's full 13-scenario acceptance matrix."
+  - severity: HIGH
+    message: "T051 walk-forward/out-of-sample candidate evaluation is not implemented; optimization results are correctly labeled in-sample only."
+  - severity: MEDIUM
+    message: "Live Ollama validation could not run: localhost:11434 is unreachable and no model is configured."
+test_results:
+  T037:
+    command: "python -m unittest backend.tests.test_ai_api"
+    passed: 4
+    failed: 0
+    skipped: 0
+    failures: []
+  T038:
+    command: "python -m unittest backend.tests.test_ai_jobs"
+    passed: 5
+    failed: 0
+    skipped: 0
+    failures: []
+  T064:
+    command: "python -m unittest discover -s backend\\tests"
+    passed: 78
+    failed: 0
+    skipped: 0
+    failures: []
+  T067:
+    command: "README AST syntax validation; documentation review"
+    passed: 1
+    failed: 0
+    skipped: 0
+    failures: []
+frontend_validation:
+  test_command: "npm test"
+  passed: 9
+  failed: 0
+  build_command: "npm run build"
+  build_status: "passed"
+  warnings:
+    - "Vite reports that the generated JavaScript chunk exceeds 500 kB."
