@@ -27,7 +27,7 @@ not complete or consistent across callers.
 | D17 | CONFIRMED | `algoverse_unified_engine.py:1173-1194` — percentage leg exits compare P&L from a scalar premium; point exits are a separate rule |
 | D18 | CONFIRMED | `backend/app/market_data/upstox_derivatives.py:1858-1872,2008` — `underlying_has_candle_start` selects index convention/resample label |
 | D19 | CONFIRMED | `backend/app/market_data/upstox_derivatives.py:1568-1580,1685-1690` — missing historical bars can be replaced by synthetic BS values in the same series |
-| D20 | PARTIAL | `backend/app/risk/margin_calculator.py:129-145` — short margin is an approximate fixed-rate calculation; no unified scenario-payoff estimator is wired to backtest |
+| D20 | PARTIAL | `backend/app/risk/margin_calculator.py:108` — `scenario_losses` and strike breakpoints feed basket margin; `margin_params.json` is unverified and legacy engine/backtest consumers still need migration |
 | D21 | CONFIRMED | `backend/app/market_data/upstox_derivatives.py:1988-1993` — request range is capped at expiry and fails when it no longer overlaps |
 | D22 | CONFIRMED | `algoverse_unified_engine.py:82-111,231-232,1531` — static lot/strike maps and a hardcoded expiry fallback remain |
 | D23 | FIXED | `backend/app/market/calendar.py`; `backend/tests/test_group1_foundation.py::test_D23_calendar_adjusts_holiday_expiry_and_uses_special_session` — market sessions and holiday-adjusted expiries use the calendar loader; owner data remains unverified |
@@ -40,12 +40,12 @@ not complete or consistent across callers.
 | D30 | PARTIAL | `backend/app/strategies/conditions/operands.py::resolve_operand`; `backend/tests/test_group2_conditions.py::test_D30_ambiguous_bare_indicator_alias_is_rejected_with_candidates` — new resolver raises with candidates; legacy root-engine lookup remains until Group 5 migration |
 | D31 | PARTIAL | `backend/app/strategies/conditions/evaluator.py::ConditionEvaluator`; `backend/tests/test_group2_conditions.py::test_D31_condition_cache_is_frame_fingerprint_scoped` — new evaluator vectorizes and scopes cached masks; root-engine diagnostics still require Group 5 integration |
 | D32 | PARTIAL | `algoverse_unified_engine.py:164,253-260,2196-2198` — unused duplicate `compute_supertrend` exists; expiry validator is present but is named/limited to iron-condor cases |
-| D40 | CONFIRMED | `backend/app/execution/paper_execution.py:227,243,255-256` — default capital `1000000.0` and price `100.0` |
-| D41 | CONFIRMED | `backend/app/risk/risk_guard.py:46-48`; `paper_execution.py:209,224-225` — mutable shared limits and unbounded `audit_log` |
+| D40 | PARTIAL | `backend/app/risk/risk_guard.py:117` — `Order price must be explicitly supplied and greater than zero`; `paper_execution.py:255-256` still supplies `request.price or 100.0` and a capital default until Group 7 |
+| D41 | PARTIAL | `backend/app/risk/risk_guard.py:422` — registry creates per-instance guards with bounded `deque`; `paper_execution.py:224-225` still assigns to frozen limits until Group 7 |
 | D42 | PARTIAL | `paper_execution.py:215-224`; `strategy_runtime.py:3135-3163` — paper guard receives realized P&L; a separate runtime path checks realized plus unrealized |
 | D43 | CONFIRMED | `paper_execution.py:249-257`; `risk_guard.py:255-267` — pre-trade call omits quote/open-position inputs; emergency check is only defined here |
-| D44 | CONFIRMED | `backend/app/risk/risk_calculator.py:43-64,139-203` — unbounded outcomes use `-1.0`; payoff is sampled over a finite spot range |
-| D45 | CONFIRMED | `backend/app/execution/paper_pricing.py:137-146,295-326,386-403` — age parameter is unused; fills use top level; one-sided LTP fallback and percent slip remain |
+| D44 | FIXED | `backend/app/risk/risk_calculator.py:212`; `backend/tests/test_group3_risk_pricing.py::test_D44_exact_payoff_reports_unbounded_short_straddle_and_defined_condor` — exact piecewise expiry payoff reports unbounded outcomes as null and includes breakevens/breakpoints |
+| D45 | FIXED | `backend/app/execution/paper_pricing.py:191`; `backend/tests/test_group3_risk_pricing.py::test_D45_market_fill_walks_depth_and_keeps_partial_remainder` — quote age, depth VWAP, partial quantity, adverse ticks, and explicit one-sided LTP policy are covered |
 | D46 | FIXED | `backend/app/models/enums.py`; `backend/tests/test_group1_foundation.py::test_D46_only_actual_quote_provenance_is_accepted` — only the three explicit actual quote sources are accepted |
 | D47 | CONFIRMED | `backend/app/execution/paper_execution.py:518-530` — unwind uses a price fallback and records zero gross P&L/charges |
 | D48 | FIXED | `backend/app/costs/charges.py`; charge adapters; `backend/tests/test_group1_foundation.py::test_D48_charge_adapters_agree_for_fifty_deterministic_fills` — all three public charge entry points delegate to the same calculations and agree across 50 deterministic trades |
@@ -64,7 +64,7 @@ not complete or consistent across callers.
 | D73 | CONFIRMED | `backend/app/api/backtest.py:452,470,499-808,899` — fake metrics, five duplicated templates, and server-local `datetime.now().date()` |
 | D80 | PARTIAL | `canonical_schema.py:35,169-202,208-222` — some strict v2 models exist, but key nested settings are untyped dictionaries and exit names/config semantics are incomplete |
 | D81 | FIXED | `backend/app/strategies/canonical_schema.py`; `backend/tests/test_canonical_strategy_contract.py::CanonicalStrategyContractTests::test_D81_v1_migration_normalizes_exits_reentry_slippage_and_daily_loss` — negative daily-loss magnitudes are normalized with a warning |
-| D100 | CONFIRMED | **Fresh audit:** `backend/app/risk/risk_calculator.py:223-263` — `max_drawdown_pct` is assigned the current drawdown, not a tracked historical maximum |
+| D100 | FIXED | **Fresh audit:** `backend/app/risk/risk_calculator.py:319`; `backend/tests/test_group3_risk_pricing.py::test_D100_running_max_drawdown_and_trade_risk_unbounded_are_none` — running maximum drawdown is carried separately from current drawdown |
 | D101 | FIXED | **Fresh audit:** `backend/app/costs/charges.py`; `backend/tests/test_group1_foundation.py::test_D101_charge_adapters_reject_missing_or_invalid_dates` — invalid or missing fill dates fail; adapters no longer substitute wall-clock dates |
 | D102 | CONFIRMED | **Fresh audit:** `backend/app/execution/paper_execution.py:692-701` — each partial close calls round-trip charges for `filled_close_qty`, recharging entry-side costs |
 | D103 | CONFIRMED | **Fresh audit:** `backend/app/market_data/upstox_derivatives.py:162,528-565` — class-level expiry cache has no bound/expiry/prune path |

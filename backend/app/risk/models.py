@@ -7,8 +7,8 @@ serializable, and preserved for auditability and compliance across Backtest, Pap
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
-from datetime import datetime, date, timezone
+import math
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -24,7 +24,7 @@ class RiskGuardStatus(str, Enum):
     UNCONFIGURED = "UNCONFIGURED"
 
 
-@dataclass
+@dataclass(frozen=True)
 class RiskLimitsConfig:
     """Configurable limits for the unified RiskGuard."""
     max_daily_loss: float = 10000.0  # Max loss allowed per calendar day in INR
@@ -39,6 +39,31 @@ class RiskLimitsConfig:
     emergency_drawdown_pct: float = 20.0  # Portfolio drawdown % that triggers trading halt
     consecutive_loss_limit: int = 5  # Number of back-to-back losses before cool-off
 
+    def __post_init__(self) -> None:
+        numeric_limits = (
+            "max_daily_loss",
+            "max_loss_per_trade",
+            "max_position_exposure",
+            "max_capital_utilization_pct",
+            "max_spread_pct",
+            "max_slippage_pct",
+            "stale_feed_timeout_seconds",
+            "duplicate_order_window_seconds",
+            "emergency_drawdown_pct",
+        )
+        for name in numeric_limits:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(f"{name} must be numeric")
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+        if self.max_daily_loss == 0:
+            raise ValueError("max_daily_loss is a positive loss magnitude")
+        if type(self.max_open_trades) is not int or self.max_open_trades <= 0:
+            raise ValueError("max_open_trades must be a positive integer")
+        if type(self.consecutive_loss_limit) is not int or self.consecutive_loss_limit <= 0:
+            raise ValueError("consecutive_loss_limit must be a positive integer")
+
 
 @dataclass
 class PositionRiskMetrics:
@@ -52,8 +77,8 @@ class PositionRiskMetrics:
     current_price: float
     stop_loss: float | None = None
     take_profit: float | None = None
-    max_possible_loss: float = 0.0  # Defined loss or theoretical infinity (-1.0)
-    max_possible_profit: float = 0.0  # Defined profit or theoretical infinity (-1.0)
+    max_possible_loss: float | None = 0.0
+    max_possible_profit: float | None = 0.0
     current_unrealized_pnl: float = 0.0
     current_realized_pnl: float = 0.0
     risk_to_reward_ratio: float | None = None
@@ -81,7 +106,7 @@ class PortfolioRiskMetrics:
     current_drawdown_pct: float
     max_drawdown_pct: float
     open_positions_count: int
-    open_risk_amount: float  # Sum of worst-case risk across open positions
+    open_risk_amount: float | None
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -124,6 +149,25 @@ class MarginRequirement:
     status: Literal["ESTABLISHED", "INSUFFICIENT_FUNDS", "UNCONFIGURED_DERIVATIVE"]
     leg_details: list[LegMarginDetail] = field(default_factory=list)
     rejection_reason: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class MarginEstimate:
+    required: float
+    span_component: float
+    exposure_component: float
+    premium_component: float
+    hedge_benefit: float
+    basis: Literal["APPROX_SCENARIO", "PROVIDER_CURRENT", "PREMIUM_ONLY"]
+    cash_component: float = 0.0
+    warnings: tuple[str, ...] = ()
+    available_capital: float = 0.0
+    is_deployable: bool = False
+    estimated_required: float | None = None
+    provider_difference: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

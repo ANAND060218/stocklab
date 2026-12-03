@@ -11,40 +11,44 @@ All four components record immutable, structured decision/calculation logs.
 Used uniformly across Backtesting, Paper Trading, and Live Execution.
 """
 
+from .charge_calculator import ChargeCalculator
+from .margin_calculator import MarginCalculator
 from .models import (
-    RiskLimitsConfig,
-    RiskDecisionRecord,
-    PositionRiskMetrics,
-    PortfolioRiskMetrics,
-    MarginRequirement,
-    LegMarginDetail,
     ChargeBreakdown,
+    LegMarginDetail,
+    MarginEstimate,
+    MarginRequirement,
+    PortfolioRiskMetrics,
+    PositionRiskMetrics,
+    RiskDecisionRecord,
     RiskGuardCheckResult,
     RiskGuardStatus,
+    RiskLimitsConfig,
 )
 from .risk_calculator import RiskCalculator
-from .margin_calculator import MarginCalculator
-from .charge_calculator import ChargeCalculator
-from .risk_guard import RiskGuard
+from .risk_guard import RiskAction, RiskGuard, RiskGuardRegistry
 
 # Provide backward-compatibility aliases
 RiskLimits = RiskLimitsConfig
 RiskManager = RiskGuard
 
 __all__ = [
-    "RiskLimitsConfig",
-    "RiskDecisionRecord",
-    "PositionRiskMetrics",
-    "PortfolioRiskMetrics",
-    "MarginRequirement",
-    "LegMarginDetail",
     "ChargeBreakdown",
-    "RiskGuardCheckResult",
-    "RiskGuardStatus",
-    "RiskCalculator",
-    "MarginCalculator",
     "ChargeCalculator",
+    "LegMarginDetail",
+    "MarginCalculator",
+    "MarginEstimate",
+    "MarginRequirement",
+    "PortfolioRiskMetrics",
+    "PositionRiskMetrics",
+    "RiskAction",
+    "RiskCalculator",
+    "RiskDecisionRecord",
     "RiskGuard",
+    "RiskGuardCheckResult",
+    "RiskGuardRegistry",
+    "RiskGuardStatus",
     "RiskLimits",
+    "RiskLimitsConfig",
     "RiskManager",
 ]

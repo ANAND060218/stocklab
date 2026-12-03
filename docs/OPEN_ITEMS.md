@@ -27,3 +27,9 @@ in results. Set `STRICT_REFERENCE_DATA=true` to make application startup reject
 the current unverified market calendar or charge profile; the default remains
 disabled for development. Options live execution remains disabled pending
 compliance sign-off.
+
+The margin parameter file intentionally contains no SPAN/exposure rates. Its
+loader rejects unverified/missing records; an explicitly requested
+`allow_premium_only` estimate for an unconfigured short derivative is warned
+and remains non-deployable. Supply official underlying/date shock and margin
+inputs before using estimated short-derivative margin.

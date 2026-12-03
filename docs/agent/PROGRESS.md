@@ -22,7 +22,7 @@
   matches the Phase 0 failure baseline; the three unchanged failures and
   project-wide static-analysis gaps are documented in `docs/handoff/GROUP_1.md`.
 - [x] Group 2 — Indicators and conditions. Focused suite: 94 passed, 1 skipped. Full backend: 569 passed, 3 unchanged baseline failures, 1 skipped. Scoped Ruff/mypy and frontend tests/build passed. Handoff records legacy-engine and save-time wiring deferred to Groups 5/8.
-- [ ] Group 3 — Pricing, margin, and risk libraries
+- [~] Group 3 — Pricing, margin, and risk libraries implemented; focused regressions and scoped static checks pass. Group-wide backend gate has 11 new paper-runtime failures because Group 3 freezes limits while the Group 7-owned caller still mutates them and omits required unrealized P&L. User chose to defer that caller fix to Group 7; see `docs/handoff/GROUP_3.md`. Re-run Group 3/runtime gates after Group 7 integration before claiming overall acceptance.
 - [ ] Group 4 — Analytics library
 - [ ] Group 5 — Unified engine core
 - [ ] Group 6 — Advanced rules
@@ -40,10 +40,14 @@ Condition and indicator regression tests, scoped static checks, and frontend
 tests/build pass. The full backend suite retains only the same three Phase 0
 failures. The absent TradingView export is explicitly skipped. Legacy root
 engine and save-time validation wiring remain assigned to Groups 5 and 8.
+`docs/handoff/GROUP_3.md` records the implemented pricing/margin/risk APIs,
+owner-unverified margin data, focused validation, and the Group 7 caller
+integration that prevents a green full-backend gate.
 
 ## NEXT ACTION
 
-Commit Group 2 with the required co-author trailer. Then reread
-`docs/handoff/GROUP_2.md` and `docs/agent/SPEC_GROUP_3.md` before starting
-Group 3. Preserve the three Phase 0 baseline failures and owner-verification
-items.
+Begin Group 4 by rereading `docs/agent/SPEC_GROUP_4.md`,
+`docs/agent/PLAN.md`, and `docs/handoff/GROUP_3.md`. Preserve the three Phase 0
+baseline failures, the 11 temporary Group 7 integration failures, and owner
+verification items. Re-run Group 3 plus paper-execution integration tests after
+Group 7 removes immutable-limit mutation and passes realized/unrealized P&L.

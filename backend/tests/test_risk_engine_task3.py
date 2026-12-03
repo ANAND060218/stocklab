@@ -6,20 +6,17 @@ Unified RiskCalculator, MarginCalculator, ChargeCalculator, and RiskGuard.
 from __future__ import annotations
 
 import unittest
-from datetime import datetime, date, timezone, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from backend.app.risk import (
-    RiskCalculator,
-    MarginCalculator,
     ChargeCalculator,
-    RiskGuard,
-    RiskLimitsConfig,
-    RiskGuardStatus,
-    PositionRiskMetrics,
+    MarginCalculator,
     PortfolioRiskMetrics,
-    MarginRequirement,
-    ChargeBreakdown,
+    RiskCalculator,
+    RiskGuard,
+    RiskGuardStatus,
+    RiskLimitsConfig,
 )
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -47,7 +44,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
         )
         self.assertTrue(pos.is_defined_risk)
         self.assertEqual(pos.max_possible_loss, 6000.0)  # 120 * 50
-        self.assertEqual(pos.max_possible_profit, -1.0)  # Unlimited upside for CE
+        self.assertIsNone(pos.max_possible_profit)  # Unlimited upside for CE
         self.assertEqual(pos.current_unrealized_pnl, 1500.0)  # (150-120)*50
 
     def test_risk_calculator_short_call_undefined_risk(self):
@@ -65,7 +62,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
         )
         self.assertFalse(pos.is_defined_risk)
         self.assertEqual(pos.max_possible_profit, 6000.0)  # Premium received
-        self.assertEqual(pos.max_possible_loss, -1.0)  # Unbounded loss
+        self.assertIsNone(pos.max_possible_loss)  # Unbounded loss
         self.assertEqual(pos.current_unrealized_pnl, 500.0)  # (120-110)*50
 
     def test_risk_calculator_equity_with_stop_loss(self):
@@ -111,6 +108,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
             daily_realized_pnl=-2000.0,
             positions=[p1],
             peak_equity=105000.0,
+            max_drawdown_pct=0.0,
         )
         self.assertEqual(port.daily_unrealized_pnl, -5000.0)
         self.assertEqual(port.total_daily_pnl, -7000.0)
@@ -149,10 +147,11 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
             option_type="CE",
             strike=25000.0,
             underlying_spot=25000.0,
+            custom_margin_pct=15.0,
         )
-        # Should be substantially higher than premium (around ~1.2-1.6 lakh for Nifty lot)
+        # Test-only margin input: 25,000 * 50 * 15% = 187,500.
         self.assertGreater(leg.required_margin, 100000.0)
-        self.assertEqual(leg.margin_type, "SPAN_EXCHANGE_ESTIMATE")
+        self.assertEqual(leg.margin_type, "CONFIGURED_PERCENT")
 
     def test_margin_calculator_never_offsets_required_with_received_credit(self):
         """Selling an option gives cash credit, but that NEVER reduces required initial collateral."""
@@ -169,6 +168,12 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
             legs=short_leg,
             available_capital=50000.0,
             underlying_spot=25000.0,
+            margin_parameters={
+                "span_pct": 0.15,
+                "exposure_pct": 0.02,
+                "needs_verification": False,
+            },
+            effective_date=date(2026, 11, 19),
         )
         self.assertEqual(res.total_premium_received, 10000.0)
         self.assertGreater(res.total_required_margin, 100000.0)
@@ -186,8 +191,25 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
             {"leg_id": "long_c", "side": "BUY", "instrument_type": "option", "quantity": 50, "price": 200.0, "option_type": "CE", "strike": 24800.0},
             {"leg_id": "short_c", "side": "SELL", "instrument_type": "option", "quantity": 50, "price": 100.0, "option_type": "CE", "strike": 25000.0},
         ]
-        res_naked = MarginCalculator.calculate_multi_leg_margin(naked_short, available_capital=200000.0, underlying_spot=25000.0)
-        res_hedged = MarginCalculator.calculate_multi_leg_margin(hedged_spread, available_capital=200000.0, underlying_spot=25000.0)
+        parameters = {
+            "span_pct": 0.15,
+            "exposure_pct": 0.02,
+            "needs_verification": False,
+        }
+        res_naked = MarginCalculator.calculate_multi_leg_margin(
+            naked_short,
+            available_capital=200000.0,
+            underlying_spot=25000.0,
+            margin_parameters=parameters,
+            effective_date=date(2026, 11, 19),
+        )
+        res_hedged = MarginCalculator.calculate_multi_leg_margin(
+            hedged_spread,
+            available_capital=200000.0,
+            underlying_spot=25000.0,
+            margin_parameters=parameters,
+            effective_date=date(2026, 11, 19),
+        )
 
         self.assertGreater(res_hedged.spread_benefit_discount, 0.0)
         self.assertLess(res_hedged.total_required_margin, res_naked.total_required_margin + (200.0 * 50))
@@ -260,6 +282,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
             price=100.0,
             available_capital=100000.0,
             daily_realized_pnl=-5500.0,  # Breached!
+            daily_unrealized_pnl=0.0,
         )
         self.assertFalse(res.approved)
         self.assertEqual(res.status, RiskGuardStatus.REJECTED)
@@ -268,13 +291,14 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
     def test_risk_guard_blocks_duplicate_orders(self):
         """RiskGuard detects and blocks identical duplicate orders submitted within window."""
         guard = RiskGuard(limits=RiskLimitsConfig(duplicate_order_window_seconds=3.0))
-        t1 = datetime(2026, 11, 19, 10, 0, 0, tzinfo=timezone.utc)
-        t2 = datetime(2026, 11, 19, 10, 0, 1, tzinfo=timezone.utc)  # 1s later
+        t1 = datetime(2026, 11, 19, 10, 0, 0, tzinfo=UTC)
+        t2 = datetime(2026, 11, 19, 10, 0, 1, tzinfo=UTC)  # 1s later
 
         # First order -> approved
         r1 = guard.evaluate_order(
             strategy_id="strat_1", instrument_id=1, symbol="NIFTY", side="BUY",
             quantity=50, price=100.0, available_capital=100000.0, daily_realized_pnl=0.0,
+            daily_unrealized_pnl=0.0,
             current_time=t1,
         )
         self.assertTrue(r1.approved)
@@ -283,6 +307,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
         r2 = guard.evaluate_order(
             strategy_id="strat_1", instrument_id=1, symbol="NIFTY", side="BUY",
             quantity=50, price=100.0, available_capital=100000.0, daily_realized_pnl=0.0,
+            daily_unrealized_pnl=0.0,
             current_time=t2,
         )
         self.assertFalse(r2.approved)
@@ -291,12 +316,13 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
     def test_risk_guard_blocks_stale_quotes(self):
         """RiskGuard protects execution against stale market data feeds."""
         guard = RiskGuard(limits=RiskLimitsConfig(stale_feed_timeout_seconds=30.0))
-        now = datetime(2026, 11, 19, 10, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 19, 10, 0, 0, tzinfo=UTC)
         stale_time = now - timedelta(seconds=45)  # 45s old
 
         res = guard.evaluate_order(
             strategy_id="strat_1", instrument_id=1, symbol="NIFTY", side="BUY",
             quantity=50, price=100.0, available_capital=100000.0, daily_realized_pnl=0.0,
+            daily_unrealized_pnl=0.0,
             quote_timestamp=stale_time, current_time=now,
         )
         self.assertFalse(res.approved)
@@ -310,6 +336,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
         res_wide = guard.evaluate_order(
             strategy_id="strat_1", instrument_id=1, symbol="NIFTY", side="BUY",
             quantity=50, price=105.0, available_capital=100000.0, daily_realized_pnl=0.0,
+            daily_unrealized_pnl=0.0,
             bid_price=100.0, ask_price=110.0,
         )
         self.assertFalse(res_wide.approved)
@@ -319,6 +346,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
         res_crossed = guard.evaluate_order(
             strategy_id="strat_1", instrument_id=1, symbol="NIFTY", side="BUY",
             quantity=50, price=105.0, available_capital=100000.0, daily_realized_pnl=0.0,
+            daily_unrealized_pnl=0.0,
             bid_price=110.0, ask_price=100.0,
         )
         self.assertFalse(res_crossed.approved)
@@ -334,7 +362,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
             current_equity=80000.0, current_drawdown_amount=20000.0, current_drawdown_pct=20.0,
             max_drawdown_pct=20.0, open_positions_count=0, open_risk_amount=0.0,
         )
-        should_halt, reason = guard.evaluate_emergency_exit(port)
+        should_halt, _reason = guard.evaluate_emergency_exit(port)
         self.assertTrue(should_halt)
         self.assertTrue(guard.is_halted)
 
@@ -342,6 +370,7 @@ class TestUnifiedRiskEngineTask3(unittest.TestCase):
         r = guard.evaluate_order(
             strategy_id="s1", instrument_id=1, symbol="NIFTY", side="BUY", quantity=50, price=100.0,
             available_capital=100000.0, daily_realized_pnl=0.0,
+            daily_unrealized_pnl=0.0,
         )
         self.assertEqual(r.status, RiskGuardStatus.HALTED)
         self.assertFalse(r.approved)
