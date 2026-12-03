@@ -9,7 +9,7 @@ not complete or consistent across callers.
 | ID | Status | Evidence (real source location — short snippet) |
 |---|---|---|
 | D01 | CONFIRMED | `backend/app/api/backtest.py:470` — `sharpe_ratio=1.45 if total_ret_pct > 0 else 0.65` |
-| D02 | CONFIRMED | `algoverse_unified_engine.py:3324` — `max_dd / peak_eq` after the loop has left `peak_eq` at the final peak |
+| D02 | PARTIAL | `algoverse_unified_engine.py:3324` still divides by the final peak; shared `backend/app/analytics/equity.py:131` uses each point's running peak and `backend/tests/test_analytics.py::test_D02_drawdown_uses_time_local_peak` proves the library fix; Group 5 must migrate the legacy consumer |
 | D03 | PARTIAL | `backend/app/strategies/conditions/evaluator.py::_compare_leaf`; `backend/tests/test_group2_conditions.py::test_D03_windowed_cross_below_compares_the_current_right_operand` — new evaluator uses the current RHS; legacy root-engine evaluation remains until Group 5 migration |
 | D04 | PARTIAL | `backend/app/strategies/conditions/operands.py::resolve_operand`; `backend/tests/test_group2_conditions.py::test_D04_time_and_day_operands_are_typed_and_use_index_timezone` — new operands use exact typed names; legacy root-engine evaluation remains until Group 5 migration |
 | D05 | CONFIRMED | `algoverse_unified_engine.py:1111,1289,1765,2106` — a `-1e9` default is interpreted with different sign comparisons in separate paths |
@@ -21,7 +21,7 @@ not complete or consistent across callers.
 | D11 | FIXED | `algoverse_unified_engine.py:1375-1445`; `backend/tests/test_financial_calculations.py::test_engine_persists_configured_charges_separately_from_gross_profit`; `backend/tests/test_group1_foundation.py::test_D11_slippage_applies_to_both_fills` — fills use adverse tick-rounded prices, both sides' slippage are counted, and charges use fill turnover |
 | D12 | FIXED | `algoverse_unified_engine.py:69-81,2060-2170`; `backend/app/backtest/financial.py`; `backend/tests/test_financial_calculations.py::test_D12_engine_does_not_turn_unconfigured_charges_into_zero`; `backend/tests/test_group1_foundation.py::test_D12_financial_shim_requires_explicit_unconfigured_opt_in` — null totals raise, and the legacy shim requires explicit opt-in for an UNCONFIGURED result |
 | D13 | CONFIRMED | `algoverse_unified_engine.py:1599-1602,2286-2289` — `or ... 25.0` / `or ... 50.0` SL/TP fallbacks |
-| D14 | CONFIRMED | `algoverse_unified_engine.py:3280,3308,3324-3325,3352-3359,3371,3392` — fabricated PF/streak fallback, drawdown days, month-only grouping, credits/risk |
+| D14 | PARTIAL | `backend/app/analytics/performance.py:133` returns null PF without losses; `backend/app/analytics/calendar_stats.py:25` groups by year and month; `backend/tests/test_analytics.py::test_D14_undefined_metrics_and_calendar_keys` — library fixed, legacy root-engine report path remains for Groups 5/8 |
 | D15 | PARTIAL | `backend/app/indicators/engine.py::legacy_aliases`; `backend/tests/test_indicator_engine.py::test_D15_rsi_legacy_alias_matches_wilder_output` — canonical RSI is Wilder-smoothed and explicitly aliased; the root engine's `rsi_14` EWM override remains for Group 5 to remove |
 | D16 | PARTIAL | Engine exit and entry loops are separate per path; entry fills use the decision candle without a canonical `fill_timing` contract (`algoverse_unified_engine.py:1100-2300`) |
 | D17 | CONFIRMED | `algoverse_unified_engine.py:1173-1194` — percentage leg exits compare P&L from a scalar premium; point exits are a separate rule |
@@ -50,7 +50,7 @@ not complete or consistent across callers.
 | D47 | CONFIRMED | `backend/app/execution/paper_execution.py:518-530` — unwind uses a price fallback and records zero gross P&L/charges |
 | D48 | FIXED | `backend/app/costs/charges.py`; charge adapters; `backend/tests/test_group1_foundation.py::test_D48_charge_adapters_agree_for_fifty_deterministic_fills` — all three public charge entry points delegate to the same calculations and agree across 50 deterministic trades |
 | D49 | PARTIAL | `financial.py:143-160,222-263`; engine `:3375` — incomplete charge configuration can yield a zero total/UNCONFIGURED basis; profile path otherwise has dated rates |
-| D50 | CONFIRMED | `backend/app/backtest/financial.py:527-580` — population variance, fabricated undefined outputs, and `drawdown_basis="mark_to_market_equity"` even for input-interval equity |
+| D50 | FIXED | `backend/app/analytics/performance.py:57,264`; `backend/tests/test_analytics.py::test_D50_daily_mtm_sharpe_and_drawdown_basis` — daily returns use sample standard deviation (`statistics.stdev`), the compatibility export delegates here, and the ten-point calculation verifies Sharpe, Sortino, CAGR, and MTM drawdown |
 | D60 | CONFIRMED | `backend/app/execution/strategy_runtime.py:1426` — `None` targets on tick/reconcile cause `_process_cycle` to scan all eligible strategy groups |
 | D61 | PARTIAL | `strategy_runtime.py:1804,1921,1994` — evaluation/provenance persists only the latest bar marker; missed closed bars are not explicitly replayed |
 | D62 | PARTIAL | No `_run_live_position` symbol remains; daily checks exist at `strategy_runtime.py:3135-3163`, but runtime and engine still have separate lifecycle code |

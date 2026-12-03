@@ -229,6 +229,8 @@ def test_performance_metrics_use_net_trade_profits_and_equity_curve():
     assert metrics["average_win"] == 62.5
     assert metrics["average_loss"] == 50
     assert metrics["risk_reward_ratio"] == 1.25
+    # Returns are 10%, -4.54545%, and 2.38095%; sample SD and sqrt(252) annualize to 5.69881.
+    assert metrics["sharpe_ratio"] == pytest.approx(5.698810795806862)
 
 
 def test_cost_profile_flags_zero_incomplete_and_stale_rates():
@@ -279,7 +281,7 @@ def test_performance_metrics_use_daily_returns_and_trade_durations():
     assert metrics["average_trade_duration_seconds"] == 300
     assert metrics["trade_duration_count"] == 2
     assert metrics["drawdown_basis"] == "mark_to_market_equity"
-    assert round(metrics["sharpe_ratio"], 2) == 5.29
+    assert round(metrics["sharpe_ratio"], 2) == 3.74
     assert round(metrics["sortino_ratio"], 2) == 11.22
 
 
